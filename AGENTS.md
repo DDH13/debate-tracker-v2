@@ -178,7 +178,7 @@ is covered automatically, and a new public write must be added there deliberatel
     `/tournaments/import`); `decision` is a school with no exact key match but a fuzzy one
     (`school_similar`, see below) or a new person with a namesake (`person_namesake`) or whose
     email belongs to someone with another name (`email_other_name`); `warning` is everything
-    `_skip` records plus team size / no adjudicator / rounds without results / similar
+    `_skip` records plus team size / no adjudicator / debates without a winner (per-round counts) / similar
     tournament name; `info` summarises matches. New skip sites call `_skip(report, msg, code)`;
     new checks that shouldn't land in the legacy `skipped` list call `_issue`.
   - **Matching rule: a wrong match is far worse than a missed one** (there's no un-merge; a
@@ -406,3 +406,5 @@ Deliberate choices, mostly inherited from the Java app (v1):
   quartiles in the global distribution.
 - Tournament stats are computed per request; debater/judge profiles are materialized by
   `POST /stats/refresh` and go stale after merges or imports until it is re-run.
+
+Production access (Vercel, Neon), deploy checks and past outages: see `instructions.md`.
