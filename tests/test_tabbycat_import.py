@@ -434,7 +434,7 @@ def test_import_happy_path(client: TestClient, session: Session) -> None:
     assert len(skipped) == 5
     assert any("kept first of 3 motions" in s for s in skipped)          # ROUND2
     assert any("expected 2 teams, got 4" in s for s in skipped)          # PAIRING_R2_BP
-    assert any("duplicate ballot for judge" in s for s in skipped)       # Jordan v1 vs consensus v2
+    assert any("two scoresheets from Jordan Park, kept the latest version" in s for s in skipped)  # v1 vs consensus v2
     assert any("invalid speaker score" in s for s in skipped)            # Priya's 76.3
     assert any("adjudicators had no institution" in s for s in skipped)  # new
 

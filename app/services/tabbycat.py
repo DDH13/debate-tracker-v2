@@ -769,7 +769,17 @@ def _import_ballots(
     chair_judge_id: int | None,
     judge_ids_on_panel: set[int],
     report: ImportReport,
+    label: str = "",
+    judge_names: dict[int, str] | None = None,
 ) -> None:
+    """`label` names the debate for messages ("R1 LC Crimson vs GCC A"): local ids mean nothing
+    to a reviewer, and a dry run's don't survive the rollback."""
+    label = label or f"Debate {debate.id}"
+    names = judge_names or {}
+
+    def judge(judge_id: int) -> str:
+        return names.get(judge_id, f"judge #{judge_id}")
+
     with _record_context(
         f"ballots for debate {debate.id}", {"round_seq": round_seq, "debate_pk": debate_pk}
     ):
@@ -791,7 +801,7 @@ def _import_ballots(
                     if judge_id is None:
                         _skip(
                             report,
-                            f"Debate {debate.id}: ballot adjudicator not in imported panel, skipped",
+                            f"{label}: a scoresheet's adjudicator isn't among the imported adjudicators, skipped",
                             "ballot_judge_unknown",
                         )
                         continue
@@ -800,14 +810,14 @@ def _import_ballots(
                     if judge_id is None:
                         _skip(
                             report,
-                            f"Debate {debate.id}: consensus ballot has no chair to attribute, skipped",
+                            f"{label}: consensus scoresheet but no chair to credit it to, skipped",
                             "ballot_no_chair",
                         )
                         continue
                 if judge_id not in judge_ids_on_panel:
                     _skip(
                         report,
-                        f"Debate {debate.id}: ballot judge {judge_id} not on imported panel, skipped",
+                        f"{label}: scoresheet from {judge(judge_id)}, who isn't on the panel, skipped",
                         "ballot_judge_unknown",
                     )
                     continue
@@ -816,7 +826,7 @@ def _import_ballots(
                 if existing is not None:
                     _skip(
                         report,
-                        f"Debate {debate.id}: duplicate ballot for judge {judge_id}, kept highest version",
+                        f"{label}: two scoresheets from {judge(judge_id)}, kept the latest version",
                         "duplicate_ballot",
                     )
                     if version <= existing[0]:
@@ -826,6 +836,8 @@ def _import_ballots(
         any_ballot = False
         debate_ballots = 0
         debate_scores = 0
+        blank: list[str] = []  # no winner and every score 0 or missing: never filled in
+        unmarked: list[str] = []  # scores but no winner
         for judge_id, (_version, sheet, submission) in sheet_by_judge.items():
             teams = sheet.get("teams") or []
             winner_side = None
@@ -837,11 +849,8 @@ def _import_ballots(
                     elif team_id == debate.opp_team_id:
                         winner_side = Side.OPP
             if winner_side is None:
-                _skip(
-                    report,
-                    f"Debate {debate.id}: ballot for judge {judge_id} has no confirmed winner, skipped",
-                    "ballot_no_winner",
-                )
+                scores = [sp.get("score") for t in teams for sp in t.get("speeches") or []]
+                (blank if not any(scores) else unmarked).append(judge(judge_id))
                 continue
 
             ballot = Ballot(
@@ -869,7 +878,7 @@ def _import_ballots(
                 if len(speeches) > 4:
                     _skip(
                         report,
-                        f"Debate {debate.id} judge {judge_id}: {len(speeches)} speeches, kept first 4",
+                        f"{label}: {len(speeches)} speeches on one side of {judge(judge_id)}'s scoresheet, kept the first 4",
                         "extra_speeches",
                     )
                 for index, speech in enumerate(speeches[:4]):
@@ -877,7 +886,7 @@ def _import_ballots(
                     if debater_id is None:
                         _skip(
                             report,
-                            f"Debate {debate.id} judge {judge_id}: speech speaker not found, skipped",
+                            f"{label}: a speech on {judge(judge_id)}'s scoresheet is by an unknown speaker, skipped",
                             "unknown_speaker",
                         )
                         continue
@@ -897,7 +906,7 @@ def _import_ballots(
                     except ValidationError as exc:
                         _skip(
                             report,
-                            f"Debate {debate.id} judge {judge_id}: invalid speaker score, skipped ({exc})",
+                            f"{label}: invalid speaker score on {judge(judge_id)}'s scoresheet, skipped ({exc})",
                             "invalid_score",
                         )
                         continue
@@ -908,10 +917,23 @@ def _import_ballots(
                     debate_scores += 1
             session.flush()
 
+        if blank or unmarked:
+            parts = []
+            if blank:
+                parts.append(f"blank (no winner, no scores) from {_join(blank)}")
+            if unmarked:
+                parts.append(f"no winner marked from {_join(unmarked)}")
+            sheets = "scoresheet" if len(blank) + len(unmarked) == 1 else "scoresheets"
+            _skip(report, f"{label}: {sheets} " + "; ".join(parts) + ", skipped", "ballot_no_winner")
+
         if any_ballot:
             _recompute_debate_winner(session, debate)
 
         logger.info("debate %s: %d ballot(s), %d score(s)", debate.id, debate_ballots, debate_scores)
+
+
+def _join(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def _recompute_debate_winner(session: Session, debate: Debate) -> None:
@@ -1106,6 +1128,7 @@ def _run_import(
     )
 
     team_by_url: dict[str, int] = {}
+    team_label_by_id: dict[int, str] = {}
     debater_by_url: dict[str, int] = {}
     debater_cache: dict[tuple, object] = {}
     teams_fetched = 0
@@ -1139,6 +1162,7 @@ def _run_import(
             session.add(team)
             session.flush()
             team_by_url[team_data["url"]] = team.id
+            team_label_by_id[team.id] = team_data.get("short_name") or name
             report.teams += 1
             logger.debug("team %r created id=%s institution_id=%s", name, team.id, institution_id)
 
@@ -1216,6 +1240,7 @@ def _run_import(
     )
 
     judge_by_url: dict[str, int] = {}
+    judge_name_by_id: dict[int, str] = {}
     judge_cache: dict[tuple, object] = {}
     adjs_fetched = 0
     adjs_no_institution = 0
@@ -1267,6 +1292,7 @@ def _run_import(
                 if res.how == "name-any":
                     judges_other_school.append(_person_label(judge))
             judge_by_url[adj["url"]] = judge.id
+            judge_name_by_id[judge.id] = _person_label(judge)
             logger.debug(
                 "adjudicator %r resolved to judge id=%s institution_id=%s", adj.get("name"), judge.id, institution_id
             )
@@ -1324,6 +1350,7 @@ def _run_import(
 
     starts_ats: list[date] = []
     round_ids_by_seq: dict[int, int] = {}
+    round_label_by_seq: dict[int, str] = {}
     rounds_fetched = 0
     rounds_no_motion = 0
     for round_data in client.get_list(client.url(f"/api/v1/tournaments/{slug}/rounds")):
@@ -1341,6 +1368,7 @@ def _run_import(
             session.flush()
             report.rounds += 1
             round_ids_by_seq[round_data["seq"]] = round_.id
+            round_label_by_seq[round_data["seq"]] = round_.abbr or round_.name or f"Round {round_.seq}"
             logger.debug("round seq=%s created id=%s", round_data["seq"], round_.id)
 
             starts_at = _parse_datetime(round_data.get("starts_at"))
@@ -1387,7 +1415,8 @@ def _run_import(
 
     pairings_seen = 0
     debates_without_panel = 0
-    rounds_without_results: list[int] = []
+    # round label -> (debates without a winner, debates)
+    winnerless_by_round: dict[str, tuple[int, int]] = {}
     total_rounds = len(round_ids_by_seq)
     for round_index, (seq, round_id) in enumerate(round_ids_by_seq.items(), start=1):
         step(f"Round {seq}: fetching pairings", round_index - 1, total_rounds)
@@ -1507,9 +1536,14 @@ def _run_import(
                         chair_judge_id=chair_judge_id,
                         judge_ids_on_panel=judge_ids_on_panel,
                         report=report,
+                        label=f"{round_label_by_seq.get(seq, f'Round {seq}')} "
+                        f"{team_label_by_id.get(prop_team_id)} vs {team_label_by_id.get(opp_team_id)}",
+                        judge_names=judge_name_by_id,
                     )
-        if include_ballots and round_debates and all(d.winner is None for d in round_debates):
-            rounds_without_results.append(seq)
+        if include_ballots and round_debates:
+            missing = sum(1 for d in round_debates if d.winner is None)
+            if missing:
+                winnerless_by_round[round_label_by_seq.get(seq, f"Round {seq}")] = (missing, len(round_debates))
         logger.info(
             "round %d: %d debate(s) created, %d pairing(s) skipped", seq, round_debates_created, round_pairings_skipped
         )
@@ -1521,13 +1555,16 @@ def _run_import(
             "no_adjudicator",
             f"{debates_without_panel} debate(s) have no adjudicator on the imported panel",
         )
-    if rounds_without_results:
+    if winnerless_by_round:
+        missing = sum(m for m, _ in winnerless_by_round.values())
         _issue(
             report,
             "warning",
-            "round_without_results",
-            "No confirmed results in round(s) " + ", ".join(str(r) for r in rounds_without_results)
-            + "; their debates will be imported without winners",
+            "debates_without_winner",
+            f"{missing} of {report.debates} debates will be imported without a winner ("
+            + ", ".join(f"{r} {m} of {n}" for r, (m, n) in winnerless_by_round.items())
+            + "). Usually their judges' scoresheets in Tabbycat are blank or mark no winner (listed under "
+            "scoresheets with no winner); those debates won't count toward team standings or bracket finishes",
         )
     if pairings_seen and report.debates == 0:
         _issue(

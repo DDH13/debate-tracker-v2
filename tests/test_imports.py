@@ -67,6 +67,7 @@ def register_simple(
     speakers: list[str] | None = None,
     judges: list[str | dict] | None = None,
     starts_at: str | None = "2025-01-04T09:00:00Z",
+    ballots: list | None = None,
 ) -> None:
     """One school, two teams, one round with one two-team debate, no ballots. `judges` are
     adjudicators from that school (not on any panel)."""
@@ -101,7 +102,10 @@ def register_simple(
     pairing = {
         "id": 1,
         "teams": [{"team": teams[0]["url"], "side": "aff"}, {"team": teams[1]["url"], "side": "neg"}],
-        "adjudicators": None,
+        # The first judge chairs, the rest are panellists.
+        "adjudicators": {"chair": adjudicators[0]["url"], "panellists": [a["url"] for a in adjudicators[1:]]}
+        if adjudicators
+        else None,
     }
     tournament = {"name": f"Open {slug}", "short_name": slug.upper(), "slug": slug}
     respx.get(u(f"/api/v1/tournaments/{slug}")).mock(return_value=httpx.Response(200, json=tournament))
@@ -117,7 +121,7 @@ def register_simple(
         return_value=httpx.Response(200, json=[pairing])
     )
     respx.get(u(f"/api/v1/tournaments/{slug}/rounds/1/pairings/1/ballots"), params={"confirmed": "true"}).mock(
-        return_value=httpx.Response(200, json=[])
+        return_value=httpx.Response(200, json=ballots or [])
     )
 
 
@@ -746,3 +750,43 @@ def test_two_adjudicators_of_one_name_stay_apart(session: Session) -> None:
         report = import_tournament(BASE_URL, "open", session=session)
     assert len(session.exec(select(Judge)).all()) == 2
     assert [i for i in report.issues if i.code == "same_name_twice"]
+
+
+def _sheet(slug: str, adjudicator_id: int, *, prop_wins: bool | None, score: float) -> dict:
+    """One adjudicator's scoresheet for `register_simple`'s debate (teams 1 and 2, three speakers each)."""
+    def side(team_id: int, side_: str, win: bool) -> dict:
+        return {
+            "side": side_,
+            "win": win,
+            "team": u(f"/api/v1/tournaments/{slug}/teams/{team_id}"),
+            "speeches": [
+                {"speaker": u(f"/api/v1/tournaments/{slug}/speakers/{team_id * 10 + i}"), "score": score, "criteria": []}
+                for i in range(3)
+            ],
+        }
+
+    return {
+        "adjudicator": u(f"/api/v1/tournaments/{slug}/adjudicators/{adjudicator_id}"),
+        "teams": [side(1, "aff", prop_wins is True), side(2, "neg", prop_wins is False)],
+    }
+
+
+def test_debates_without_a_winner_are_summarised_with_readable_names(session: Session) -> None:
+    _school(session)
+    blank = _sheet("open", 1, prop_wins=None, score=0.0)
+    unmarked = _sheet("open", 2, prop_wins=None, score=75.0)
+    ballots = [{"id": 1, "version": 1, "confirmed": True, "result": {"sheets": [blank, unmarked]}}]
+    with respx.mock:
+        register_simple(
+            "open", school="Royal College Colombo", judges=["Jane Judge", "Kim Judge"], ballots=ballots
+        )
+        report = import_tournament(BASE_URL, "open", session=session, dry_run=True)
+
+    [line] = [i.message for i in report.issues if i.code == "ballot_no_winner"]
+    assert line == (
+        "R1 Royal College Colombo 1 vs Royal College Colombo 2: scoresheets blank (no winner, no scores) "
+        "from Jane Judge; no winner marked from Kim Judge, skipped"
+    )
+    [summary] = [i for i in report.issues if i.code == "debates_without_winner"]
+    assert summary.message.startswith("1 of 1 debates will be imported without a winner (R1 1 of 1)")
+    assert report.ballots == 0

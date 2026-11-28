@@ -34,6 +34,14 @@ def indexes() -> None:
 
 
 def drop() -> None:
+    if engine.dialect.name == "postgresql":
+        # `drop_all` only knows tables whose models are loaded, so a leftover table with an FK
+        # into one of ours (or a native enum type) makes it fail or linger. Wipe the schema.
+        with engine.begin() as conn:
+            conn.exec_driver_sql("DROP SCHEMA public CASCADE")
+            conn.exec_driver_sql("CREATE SCHEMA public")
+        print("Schema dropped and recreated.")
+        return
     SQLModel.metadata.drop_all(engine)
     print("Tables dropped.")
 
