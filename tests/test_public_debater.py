@@ -83,3 +83,32 @@ def test_debater_page_query_count_is_constant(client: TestClient, session: Sessi
     assert_constant_queries(
         client, session, lambda d: f"{API}/public/debaters/{d['teams'][0]['debaters'][0]['id']}"
     )
+
+
+def test_category_curve_and_percentile_helpers() -> None:
+    from app.services.public_site import field
+
+    assert field.category_curve([28.0] * 5, 40) is None  # too few debaters for a shape
+    values = [24 + (i % 13) * 0.5 for i in range(200)]
+    curve = field.category_curve(values, 40)
+    assert curve is not None and curve.debaters == 200
+    assert len(curve.x) == len(curve.density) == field.CURVE_POINTS
+    assert 0 <= curve.x[0] < min(values) and max(values) < curve.x[-1] <= 40
+    # A density: integrates to about one over the axis.
+    step = curve.x[1] - curve.x[0]
+    assert abs(sum(curve.density) * step - 1) < 0.05
+
+    ordered = [1.0, 2.0, 2.0, 3.0]
+    assert field.percentile_in(ordered, 0.5) == 0
+    assert field.percentile_in(ordered, 2.0) == 50  # one below, two ties counted half
+    assert field.percentile_in(ordered, 9.0) == 100
+
+
+def test_debater_categories_carry_curves_after_refresh(client: TestClient) -> None:
+    data = build_tournament(client, teams=4, prelim_rounds=3, elim_rounds=2, slug="curve-cup", categories=True)
+    star = data["teams"][0]["debaters"][0]
+    client.post(f"{API}/stats/refresh")
+    after = client.get(f"{API}/public/debaters/{star['id']}").json()["categories"]
+    # Twelve debaters is below the curve minimum, but the percentile is still placed.
+    assert after["curves"] == {"content": None, "style": None, "strategy": None}
+    assert after["averages"]["content"]["percentile"] is not None
