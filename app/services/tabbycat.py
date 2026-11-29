@@ -1132,7 +1132,7 @@ def _run_import(
     debater_by_url: dict[str, int] = {}
     debater_cache: dict[tuple, object] = {}
     teams_fetched = 0
-    teams_no_institution_url = 0
+    teams_no_institution: list[str] = []
     teams_institution_unresolved = 0
     debaters_reused = 0
     step("Fetching teams", 0, 0)
@@ -1147,7 +1147,7 @@ def _run_import(
                 institution_id = None
             elif institution_url is None:
                 institution_id = None
-                teams_no_institution_url += 1
+                teams_no_institution.append(str(name))
             else:
                 institution_id = institution_by_url.get(institution_url)
                 if institution_id is None:
@@ -1224,11 +1224,11 @@ def _run_import(
                 session.add(TeamMember(team_id=team.id, debater_id=debater.id))
             session.flush()
 
-    if teams_no_institution_url:
+    if teams_no_institution:
         _skip(
             report,
-            f"{teams_no_institution_url} of {teams_fetched} teams had no institution in the upstream "
-            f"payload (institution_id left NULL)",
+            f"{len(teams_no_institution)} of {teams_fetched} teams have no school on the tab, "
+            f"imported without one: {', '.join(teams_no_institution)}",
             "team_no_institution",
         )
     logger.info(
@@ -1297,13 +1297,7 @@ def _run_import(
                 "adjudicator %r resolved to judge id=%s institution_id=%s", adj.get("name"), judge.id, institution_id
             )
 
-    if adjs_no_institution:
-        _skip(
-            report,
-            f"{adjs_no_institution} of {adjs_fetched} adjudicators had no institution in the upstream "
-            f"payload (institution_id left NULL)",
-            "judge_no_institution",
-        )
+    # Adjudicators usually have no institution on a tab, so that's only logged, not flagged.
     if judges_other_school:
         _issue(
             report,

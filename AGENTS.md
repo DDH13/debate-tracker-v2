@@ -222,8 +222,10 @@ is covered automatically, and a new public write must be added there deliberatel
   - **API keys are never stored.** The check is a dry run with the key held in memory; every
     upstream response is staged in `settings.import_staging_dir/<job id>/` (git-ignored; holds
     speaker emails). The import replays the staged data offline with the saved decisions, so
-    it imports exactly what was reviewed. Staging is removed after import / discard / a
-    blocking check, and at startup when older than `import_staging_ttl_days`. Missing staging
+    it imports exactly what was reviewed. Staging is removed after import / a blocking
+    check, and at startup when older than `import_staging_ttl_days`. A discard ("Leave out")
+    keeps it so `POST /jobs/{id}/restore` can undo it (back to `ready` with the decisions, or
+    `failed` "check again" once the staging is gone). Missing staging
     at import time fails the job with "check again".
   - **Runner**: one `ThreadPoolExecutor(max_workers=1)` per process, plus a global lock
     (`pg_advisory_lock` on Postgres, a `threading.Lock` otherwise) so checks and imports run one

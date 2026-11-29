@@ -68,6 +68,16 @@ def discard_job(job_id: int, session: SessionDep) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.post("/jobs/{job_id}/restore", response_model=service.ImportJobPublic)
+def restore_job(job_id: int, session: SessionDep) -> service.ImportJobPublic:
+    """Undo leaving a tournament out."""
+    job = get_or_404(session, ImportJob, job_id)
+    with _errors():
+        service.restore(session, job)
+    session.refresh(job)
+    return service.job_public(job)
+
+
 @router.get("/{batch_id}", response_model=service.ImportBatchPublic)
 def get_batch(batch_id: int, session: SessionDep) -> service.ImportBatchPublic:
     service.sweep_stale(session)

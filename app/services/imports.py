@@ -614,11 +614,29 @@ def discard(session: Session, job: ImportJob) -> None:
         raise ImportsConflict("This tournament is still being processed")
     if job.status == "imported":
         raise ImportsConflict("This tournament has already been imported")
+    # The staged data is kept so the reviewer can undo this (`restore`); the startup sweep
+    # removes it after `import_staging_ttl_days` like any other staging.
     job.status = "discarded"
     job.updated_at = _now()
     session.add(job)
     session.commit()
-    _clear_staging(job.id)
+
+
+def restore(session: Session, job: ImportJob) -> None:
+    """Undo `discard`: back to checked and waiting (decisions kept) while the staged data is
+    still there, otherwise failed with a note to check again."""
+    if job.status != "discarded":
+        raise ImportsConflict("Only a tournament that was left out can be brought back")
+    report = _report(job)
+    if report is not None and (report.blocking or _staging(job.id).is_dir()):
+        job.status = "ready"
+    else:
+        job.status = "failed"
+        if report is not None or not job.error:
+            job.error = "The data fetched for this tournament is gone. Check it again to import it."
+    job.updated_at = _now()
+    session.add(job)
+    session.commit()
 
 
 def sweep_stale(session: Session) -> None:
