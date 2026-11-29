@@ -1,0 +1,11 @@
+# Never upload local secrets or data with `vercel deploy` (the CLI doesn't skip .env).
+.env
+.env.*
+.venv/
+venv/
+.cache/
+.import-staging/
+scripts/tournaments.csv
+*.db
+__pycache__/
+.pytest_cache/

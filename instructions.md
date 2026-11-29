@@ -4,6 +4,66 @@ These notes cover where production runs, how to reach Vercel and Neon, and the t
 have broken production before. Never paste secret values (DB URLs, passwords, tokens) into
 chat, files or commits.
 
+## Workflow: develop locally, deploy only when the user says so
+
+**The user develops locally. Nothing reaches Vercel or Neon until the user explicitly asks
+for a deploy** ("deploy", "ship it", "merge and deploy"). Approval covers that one deploy,
+not later ones.
+
+- Work, test and verify against the **local** stack only (below). Never point a local
+  server, script or test at the Neon database unless the user asks for that specific task.
+- **Automatic production deploys are off** (`"git": {"deploymentEnabled": {"main": false}}`
+  in both repos' `vercel.json`, since 2026-11-29). Pushing or merging to `main` no longer
+  deploys; production changes only through `vercel deploy --prod` (Deploying below). Don't
+  run `vercel deploy --prod` / `vercel redeploy` / `vercel promote` without the user's
+  go-ahead, and don't push or merge to `main` unless asked either. PRs still get preview
+  deployments, which don't touch production.
+- Don't change Vercel env vars or project settings, or run SQL in the Neon console,
+  without the user's go-ahead either.
+- When the user asks to deploy, follow **Deploying** below.
+
+### Local stack
+
+| Piece | Command | URL |
+|---|---|---|
+| Postgres | local server, database `debate_tracker_v2` (`DATABASE_URL` in this repo's `.env`) | |
+| API | `make dev` (gunicorn with reload) in this repo | http://localhost:8000 (`/docs`, `/health`) |
+| UI | `npm run dev` in `../debate-tracker-v2-ui` | http://localhost:5173, Vite proxies `/api` to `localhost:8000` |
+
+- `make test` (backend) and `npx tsc -b` + `npx oxlint` (UI) before calling anything done.
+- New columns or indexes need an additive `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` /
+  `make db-indexes` locally; note them so the same change can be applied to Neon at deploy
+  time (see Neon below). There are no migrations.
+- For a throwaway environment (e.g. testing sign-in flows), run the API with
+  `DATABASE_URL=sqlite:///<scratch>/test.db` and create a test user with a generated
+  password in a script; delete it afterwards.
+
+### Deploying (only when asked)
+
+1. Commit on a feature branch, push it, open a PR in each repo that changed.
+2. Wait for the PR's `Vercel` check, then `vercel curl /health --deployment <preview-url>`
+   on the API preview (a green build doesn't prove the app imports).
+3. If the models changed, apply the additive schema changes to Neon first (SQL Editor),
+   since `create_all` won't add columns or indexes.
+4. Merge (merge commit, matching history). This does **not** deploy.
+5. Deploy each changed repo from a clean export of `main` (never from the working copy: it
+   has `.env` and other local files; the backend's `.vercelignore` is only a backstop).
+   Deploy the API before the UI when both changed:
+   ```bash
+   export PATH=~/.nvm/versions/node/v22.23.4/bin:$PATH
+   R=debate-tracker-v2            # or debate-tracker-v2-ui
+   D=<scratchpad>/deploy-$R
+   git -C ~/Code/personal/$R fetch -q origin
+   git -C ~/Code/personal/$R worktree add --detach $D origin/main
+   cd $D && vercel link --yes --project $R --scope ddh13s-projects && rm -f .env.local
+   vercel deploy --prod --yes     # builds on Vercel, prints the deployment URL, updates the alias
+   cd - && git -C ~/Code/personal/$R worktree remove --force $D
+   ```
+6. Run **Checking a deploy**. The first request after idle can take ~30 s (function cold
+   start plus Neon waking up); retry before calling it broken. To roll back, `vercel ls
+   $R --prod` and `vercel promote <previous-deployment-url>` (with the user's go-ahead).
+7. Fast-forward local `main`, delete the merged branch, and tell the user what shipped.
+
 ## Where things run
 
 | Piece | Where | Identifier |
@@ -12,14 +72,14 @@ chat, files or commits.
 | UI (`../debate-tracker-v2-ui`) | Vercel, static Vite build | project `debate-tracker-v2-ui`, https://debate-tracker-v2-ui.vercel.app |
 | Database | Neon Postgres (connected through the Vercel integration) | project `orange-wind-72396190` ("debate-tracker-v2-db"), branch `main` (`br-wandering-feather-ao4dj0lm`), database `neondb` |
 
-- **Deploys:** both repos deploy to production on every push to `main`. Every PR gets a
-  preview deployment, which shows up as the `Vercel` check on the PR.
+- **Deploys:** production deploys only via `vercel deploy --prod` (auto deploys from `main`
+  are off). Every PR gets a preview deployment, which shows up as the `Vercel` check on the
+  PR.
 - **Topology:** the UI calls the API through its own `vercel.json` rewrite
   (`/api/:path*` → `https://debate-tracker-v2.vercel.app/api/:path*`). The browser only
   sees the UI's domain, so the session cookie stays first-party (`SameSite=Lax`). See
   `docs/deployment.md` for the alternative split-origin setup.
-- **Merging is a production deploy.** Wait for the PR's `Vercel` check, then hit the
-  preview's `/health` (see below) before merging.
+- **Merging is not a deploy.** See Deploying above.
 
 ## Vercel CLI
 
@@ -53,7 +113,7 @@ vercel logs --deployment <deployment-url> -n 30 --json    # one deployment's log
 vercel curl /health --deployment <deployment-url> -- -s -w ' HTTP %{http_code}'
 vercel env ls production                                  # names only; values are hidden
 printf 'value' | vercel env add NAME production           # add a variable
-vercel redeploy <latest-prod-deployment-url> --target production   # apply env changes
+vercel redeploy <latest-prod-deployment-url> --target production   # apply env changes (go-ahead needed)
 ```
 
 - **Logs are kept for about 30 minutes** on the Hobby plan, and `--since` beyond that
@@ -146,4 +206,4 @@ curl -s "$U/api/v1/public/tournaments?limit=1"      # real data through the UI r
 
 Then open the UI in Chrome (for example a `/tournaments/<id>` page) and check that
 `read_console_messages` shows no errors. The first request after idle can take about 10 s
-(cold start).
+(function cold start plus Neon waking its compute; up to ~30 s).
