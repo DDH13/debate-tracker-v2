@@ -10,7 +10,7 @@ from collections import defaultdict
 from datetime import date, datetime
 from statistics import pstdev
 
-from sqlmodel import Session, SQLModel, select
+from sqlmodel import Field, Session, SQLModel, select
 
 from app.models import (
     Ballot,
@@ -154,6 +154,20 @@ class CategoryBest(SQLModel):
     tournament: TournamentRef
 
 
+class CategoryCurve(SQLModel):
+    """The circuit's spread of debater averages in one category, as a smoothed curve."""
+
+    debaters: int
+    x: list[float]
+    density: list[float]
+
+
+class CategoryCurves(SQLModel):
+    content: CategoryCurve | None = None
+    style: CategoryCurve | None = None
+    strategy: CategoryCurve | None = None
+
+
 class CategoryAverages(SQLModel):
     content: Metric
     style: Metric
@@ -168,6 +182,8 @@ class DebaterCategories(SQLModel):
     by_result: CategoryByResult
     bests: list[CategoryBest]  # every substantive speech, elims included
     spread: CategoryTriple  # standard deviation per category, prelims
+    # Qualified debaters' averages per category (empty until a stats refresh).
+    curves: CategoryCurves = Field(default_factory=CategoryCurves)
 
 
 class PublicDebater(SQLModel):
@@ -439,8 +455,24 @@ def debater_categories(speech_rows: list[SpeechRow], means: field.FieldMeans) ->
     field_means = {
         "content": means.debater_content, "style": means.debater_style, "strategy": means.debater_strategy
     }
+    def percentile(name: str) -> float | None:
+        value, field_values = getattr(triple, name), means.debater_category_values.get(name)
+        if not enough or value is None or not field_values:
+            return None
+        return field.percentile_in(field_values, value)
+
     averages = CategoryAverages(
-        **{name: metric(getattr(triple, name), field_means[name] if enough else None) for name in CATEGORIES}
+        **{
+            name: metric(getattr(triple, name), field_means[name] if enough else None, percentile(name))
+            for name in CATEGORIES
+        }
+    )
+    curves = CategoryCurves(
+        **{
+            name: CategoryCurve(debaters=c.debaters, x=c.x, density=c.density)
+            for name in CATEGORIES
+            if (c := means.debater_category_curves.get(name)) is not None
+        }
     )
 
     groups: dict[int, list[SpeechRow]] = defaultdict(list)
@@ -491,7 +523,7 @@ def debater_categories(speech_rows: list[SpeechRow], means: field.FieldMeans) ->
     )
     return DebaterCategories(
         speeches=n, averages=averages, by_tournament=by_tournament, by_position=by_position,
-        by_result=by_result, bests=bests, spread=spread,
+        by_result=by_result, bests=bests, spread=spread, curves=curves,
     )
 
 

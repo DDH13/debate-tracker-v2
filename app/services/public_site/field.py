@@ -5,9 +5,12 @@ Debater and judge means come from the materialized profiles (so they are empty u
 computed with a handful of grouped queries. All results are plain values held in the TTL cache.
 """
 
+import math
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
+from statistics import pstdev
 
 from sqlalchemy import case
 from sqlalchemy.orm import aliased
@@ -34,10 +37,49 @@ from app.services.public_site.brackets import derive_brackets
 MIN_DEBATER_SPEECHES = 3
 MIN_JUDGE_BALLOTS = 5
 MIN_INSTITUTION_DEBATES = 10
+# Fewer qualified debaters than this and a category curve is a few bumps, not a shape.
+MIN_CURVE_DEBATERS = 20
+CURVE_POINTS = 61
+# Same as `categories.SCALES`, which imports this module, so it is repeated here.
+CATEGORY_SCALES = {"content": 40, "style": 40, "strategy": 20}
 
 
 def _mean(values: list[float]) -> float | None:
     return sum(values) / len(values) if values else None
+
+
+@dataclass
+class Curve:
+    """A smoothed distribution of debater averages: `density` sampled at each `x`."""
+
+    debaters: int
+    x: list[float]
+    density: list[float]
+
+
+def category_curve(values: list[float], scale: int) -> Curve | None:
+    """Gaussian kernel density over debaters' averages (Silverman's bandwidth). The axis runs
+    from just inside the extremes (0.5th to 99.5th percentile, plus two bandwidths) so one
+    outlier doesn't flatten the curve; it never leaves 0..scale."""
+    n = len(values)
+    if n < MIN_CURVE_DEBATERS:
+        return None
+    ordered = sorted(values)
+    h = max(1.06 * pstdev(ordered) * n ** -0.2, scale / 400)
+    lo = max(0.0, ordered[int(0.005 * (n - 1))] - 2 * h)
+    hi = min(float(scale), ordered[math.ceil(0.995 * (n - 1))] + 2 * h)
+    step = (hi - lo) / (CURVE_POINTS - 1)
+    xs = [lo + i * step for i in range(CURVE_POINTS)]
+    norm = 1 / (n * h * math.sqrt(2 * math.pi))
+    density = [norm * sum(math.exp(-0.5 * ((x - v) / h) ** 2) for v in ordered) for x in xs]
+    return Curve(debaters=n, x=[round(x, 4) for x in xs], density=[round(d, 5) for d in density])
+
+
+def percentile_in(ordered: list[float], value: float) -> float:
+    """Share of `ordered` below `value`, ties counted half, as 0-100."""
+    below = bisect_left(ordered, value)
+    ties = bisect_right(ordered, value) - below
+    return (below + ties / 2) / len(ordered) * 100
 
 
 @dataclass
@@ -70,6 +112,9 @@ class FieldMeans:
     position_category_means: dict[tuple[int, str], float] = field(default_factory=dict)
     # category -> mean mark in won debates minus mean in lost ones, over prelim speeches.
     category_result_gap: dict[str, float] = field(default_factory=dict)
+    # category -> qualified debaters' averages, sorted, and their smoothed curve.
+    debater_category_values: dict[str, list[float]] = field(default_factory=dict)
+    debater_category_curves: dict[str, Curve | None] = field(default_factory=dict)
 
 
 def _build_field_means(session: Session) -> FieldMeans:
@@ -87,6 +132,10 @@ def _build_field_means(session: Session) -> FieldMeans:
     means.debater_content = _mean([p.average_content for p in debater_profiles if p.average_content is not None])
     means.debater_style = _mean([p.average_style for p in debater_profiles if p.average_style is not None])
     means.debater_strategy = _mean([p.average_strategy for p in debater_profiles if p.average_strategy is not None])
+    for name, scale in CATEGORY_SCALES.items():
+        values = sorted(v for p in debater_profiles if (v := getattr(p, f"average_{name}")) is not None)
+        means.debater_category_values[name] = values
+        means.debater_category_curves[name] = category_curve(values, scale)
 
     judge_profiles = session.exec(
         select(JudgeProfile).where(JudgeProfile.ballots_cast >= MIN_JUDGE_BALLOTS)
