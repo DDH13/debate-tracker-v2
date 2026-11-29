@@ -431,12 +431,12 @@ def test_import_happy_path(client: TestClient, session: Session) -> None:
     assert report["ballots"] == 2  # Jordan (consensus, wins collision) + Priya
     assert report["speaker_scores"] == 15  # 8 (Jordan) + 7 valid of 8 (Priya, one invalid)
     skipped = report["skipped"]
-    assert len(skipped) == 5
+    assert len(skipped) == 4
     assert any("kept first of 3 motions" in s for s in skipped)          # ROUND2
     assert any("expected 2 teams, got 4" in s for s in skipped)          # PAIRING_R2_BP
     assert any("two scoresheets from Jordan Park, kept the latest version" in s for s in skipped)  # v1 vs consensus v2
     assert any("invalid speaker score" in s for s in skipped)            # Priya's 76.3
-    assert any("adjudicators had no institution" in s for s in skipped)  # new
+    assert not any("adjudicator" in s for s in skipped)  # judges without a school aren't flagged
 
     tournaments = client.get("/api/v1/tournaments").json()
     tournament = next(t for t in tournaments if t["slug"] == SLUG)
@@ -598,6 +598,7 @@ def test_duplicate_speaker_on_same_team_is_skipped(client: TestClient, session: 
     assert report["teams"] == 1
     assert report["debaters"] == 2  # Chageesha + one "Speaker"; the second "Speaker" dedupes onto it
     assert any("duplicate" in s.lower() and "Team Placeholder" in s for s in report["skipped"])
+    assert "1 of 1 teams have no school on the tab, imported without one: Team Placeholder" in report["skipped"]
 
     members = session.exec(select(TeamMember)).all()
     assert len(members) == 2

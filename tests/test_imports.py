@@ -2,6 +2,7 @@
 
 import json
 import logging
+import shutil
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -373,8 +374,33 @@ def test_run_guards(client: TestClient, session: Session) -> None:
     session.commit()
     assert client.delete(f"{IMPORTS}/jobs/{job_id}").status_code == 204
     assert session.get(ImportJob, job_id).status == "discarded"
-    assert not (Path(settings.import_staging_dir) / str(job_id)).exists()
     assert client.post(f"{IMPORTS}/{batch['id']}/run", json={"job_ids": [job_id]}).status_code == 409
+
+
+def test_restore_undoes_leaving_out(client: TestClient, session: Session) -> None:
+    with respx.mock:
+        register_simple("open")
+        batch = _create(client, "open")
+    job_id = batch["jobs"][0]["id"]
+    decisions = session.get(ImportJob, job_id).decisions
+    staging = Path(settings.import_staging_dir) / str(job_id)
+
+    assert client.post(f"{IMPORTS}/jobs/{job_id}/restore").status_code == 409  # not left out
+    assert client.delete(f"{IMPORTS}/jobs/{job_id}").status_code == 204
+    assert staging.is_dir()  # kept so it can be undone
+
+    restored = client.post(f"{IMPORTS}/jobs/{job_id}/restore")
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["status"] == "ready"
+    session.expire_all()
+    assert session.get(ImportJob, job_id).decisions == decisions
+
+    # Once the staged data is gone (startup sweep), it comes back as failed: check again.
+    assert client.delete(f"{IMPORTS}/jobs/{job_id}").status_code == 204
+    shutil.rmtree(staging)
+    gone = client.post(f"{IMPORTS}/jobs/{job_id}/restore").json()
+    assert gone["status"] == "failed"
+    assert "Check it again" in gone["error"]
 
 
 def test_recheck_needs_the_key_again_and_clears_decisions(client: TestClient) -> None:
