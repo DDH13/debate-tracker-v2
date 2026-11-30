@@ -207,3 +207,19 @@ def test_no_python_package_is_named_public() -> None:
     app_dir = Path(__file__).resolve().parent.parent / "app"
     offenders = [p for p in app_dir.rglob("public") if p.is_dir()]
     assert offenders == []
+
+
+def test_startup_lock_is_transaction_scoped() -> None:
+    """Production reaches Postgres through Neon's transaction-mode pooler, which can run a
+    session-level `pg_advisory_lock` and its unlock on different server connections. A lock
+    left behind that way hung every cold start until Vercel's 300 s timeout (2026-11-30), so
+    the startup lock must be `pg_advisory_xact_lock` with a `lock_timeout`."""
+    import inspect
+
+    from app.db import session as db_session
+
+    source = inspect.getsource(db_session.startup_transaction)
+    assert "pg_advisory_xact_lock" in source
+    assert "lock_timeout" in source
+    assert "idle_in_transaction_session_timeout" in source
+    assert "pg_advisory_lock(" not in inspect.getsource(db_session)

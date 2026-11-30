@@ -14,7 +14,7 @@ from app.api.deps import SessionDep
 from app.core.config import settings
 from app.core.logging import configure_logging
 from app.db.seed import seed
-from app.db.session import engine, init_db, startup_lock
+from app.db.session import StartupLockBusy, engine, init_db, startup_transaction
 from app.services.auth import purge_expired_sessions
 from app.services.finance import ensure_default_categories
 from app.services.imports import sweep_staging
@@ -27,12 +27,15 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if settings.init_db_on_startup:
-        with startup_lock():
-            init_db()
-            with Session(engine) as session:
+        try:
+            with startup_transaction() as session:
+                init_db(session.connection())
                 ensure_default_categories(session)
                 purge_expired_sessions(session)
-                session.commit()
+        except StartupLockBusy:
+            # Another instance is doing (or stuck in) the same work; the schema normally
+            # exists already, so serve requests rather than hang the cold start.
+            logger.warning("startup schema work skipped: another instance holds the lock")
         sweep_staging()
     if settings.seed_on_startup:
         with Session(engine) as session:
