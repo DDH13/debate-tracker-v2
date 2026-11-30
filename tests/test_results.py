@@ -195,6 +195,24 @@ def test_scoreless_elim_ballots_are_not_flagged(client: TestClient) -> None:
     assert _flags_by_debate(client, tid)[debate_id] == []
 
 
+def test_forfeit_ballots_are_not_flagged_for_scores(client: TestClient) -> None:
+    s = _build_debate_scaffold(client)
+    tid, debate_id = s["tournament"]["id"], s["debate"]["id"]
+    resp = client.put(
+        f"{ADMIN}/debates/{debate_id}/ballots/{s['judges'][0]['id']}",
+        json={"winner": "opp", "forfeit": True, "scores": []},
+    )
+    assert resp.status_code == 200, resp.text
+    assert _flags_by_debate(client, tid)[debate_id] == []
+    assert client.get(f"{ADMIN}/results/attention").json() == []
+    # The same empty sheet without the forfeit mark is still missing scores.
+    client.put(
+        f"{ADMIN}/debates/{debate_id}/ballots/{s['judges'][0]['id']}",
+        json={"winner": "opp", "forfeit": False, "scores": []},
+    )
+    assert _flags_by_debate(client, tid)[debate_id] == ["scores_missing"]
+
+
 def test_overview_and_attention_query_counts_are_constant(client: TestClient, session: Session) -> None:
     assert_constant_queries(client, session, lambda d: f"{ADMIN}/tournaments/{d['tournament']['id']}/debates", tag="-ov")
     assert_constant_queries(client, session, lambda d: f"{ADMIN}/results/attention", tag="-at")
