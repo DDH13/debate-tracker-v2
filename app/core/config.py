@@ -13,8 +13,10 @@ class Settings(BaseSettings):
     version: str = "0.1.0"
     database_url: str = "sqlite://"
     sql_echo: bool = False
-    # Run create_all and seed the default finance categories at startup. Tests turn it off so
-    # TestClient never touches the .env database.
+    # Startup database work (create_all, default finance categories, expired-session purge,
+    # import staging sweep). Env INIT_DB_ON_STARTUP. Turn it off on serverless hosts once the
+    # schema exists, so cold starts skip it; tests turn it off so TestClient never touches the
+    # .env database.
     init_db_on_startup: bool = True
     seed_on_startup: bool = False
     tabbycat_base_url: str | None = None

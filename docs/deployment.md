@@ -34,7 +34,7 @@ README).
 | `SESSION_COOKIE_SAMESITE` | `lax` for topology A, `none` for topology B. |
 | `FORWARDED_ALLOW_IPS` | The reverse proxy's address(es), passed to gunicorn's `--forwarded-allow-ips`. The default is `127.0.0.1`. Without it, every client appears to come from the proxy's IP, so the login throttle would lock out everyone at once. Use `*` only when the proxy is the only way to reach the API. |
 | `IMPORT_STAGING_DIR` | A path on the persistent volume. The Docker image uses `/data/import-staging`. |
-| `INIT_DB_ON_STARTUP` | Leave it `true`, which runs `create_all` and seeds the default finance categories. Workers take a Postgres advisory lock for this, so they don't race on a fresh database. |
+| `INIT_DB_ON_STARTUP` | `true` (the default) runs `create_all`, adds missing default finance categories, purges expired sessions and sweeps old import staging when a worker starts, under a transaction-scoped Postgres advisory lock so workers don't race on a fresh database. Set it to `false` on serverless hosts (Vercel) once the schema exists: every cold start would otherwise redo this work, and instances starting together wait up to 15 s for the lock. With it off, create a new database with `make db-create`; expired sessions are still purged on each login. |
 | `LOG_LEVEL` | `INFO`, the default. `DEBUG` logs speaker names from imports. |
 | `WORKERS`, `PORT` | gunicorn worker count and port. Defaults are `2` and `8000`. |
 
