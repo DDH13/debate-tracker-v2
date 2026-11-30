@@ -319,7 +319,7 @@ def test_ballot_reply_double_row_succeeds(client: TestClient) -> None:
     assert sorted(r["position"] for r in reply_rows) == [1, 4]
 
 
-def test_ballot_position_collision_is_409(client: TestClient) -> None:
+def test_ballot_position_collision_is_422(client: TestClient) -> None:
     scaffold = _build_debate_scaffold(client)
     debate_id = scaffold["debate"]["id"]
     judge = scaffold["judges"][0]
@@ -340,7 +340,7 @@ def test_ballot_position_collision_is_409(client: TestClient) -> None:
         f"/api/v1/debates/{debate_id}/ballots",
         json={"judge_id": judge["id"], "winner": "prop", "scores": scores},
     )
-    assert resp.status_code == 409
+    assert resp.status_code == 422
 
 
 def test_ballot_from_judge_not_on_panel_is_422(client: TestClient) -> None:
@@ -451,8 +451,8 @@ def test_delete_ballot_removes_scores_and_recomputes(client: TestClient) -> None
     assert len(remaining) == 2
     assert client.get(f"/api/v1/ballots/{ballots[0]['id']}").status_code == 404
 
-    # 1 prop / 1 opp is a tie on an even panel: the prior winner is left unchanged.
-    assert client.get(f"/api/v1/debates/{debate_id}").json()["winner"] == "prop"
+    # 1 prop / 1 opp is a tie on an even panel: the winner clears rather than going stale.
+    assert client.get(f"/api/v1/debates/{debate_id}").json()["winner"] is None
 
 
 def test_replace_ballot_scores(client: TestClient) -> None:

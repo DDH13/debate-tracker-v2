@@ -7,6 +7,7 @@ from sqlmodel import Session, SQLModel, select
 
 from app.api.deps import SessionDep, get_or_404
 from app.models import Tournament, TournamentCreate, TournamentPublic, TournamentUpdate
+from app.services import results
 from app.services.tabbycat import (
     ImportBlocked,
     ImportReport,
@@ -137,5 +138,5 @@ def update_tournament(
 @router.delete("/{tournament_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_tournament(tournament_id: int, session: SessionDep) -> None:
     tournament = get_or_404(session, Tournament, tournament_id)
-    session.delete(tournament)
+    results.delete_tournament(session, tournament)
     session.commit()

@@ -10,6 +10,7 @@ from app.db.session import get_session
 from app.models import User, UserRole
 from app.services.auth import resolve_session
 from app.services.merge import MergeConflict, MergeInvalid, MergeNotFound
+from app.services.results import ResultsConflict, ResultsInvalid
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -68,4 +69,17 @@ def merge_errors() -> Iterator[None]:
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
     except MergeConflict as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@contextmanager
+def results_errors() -> Iterator[None]:
+    """Translate the results service's errors into 422 / 409 responses."""
+    try:
+        yield
+    except ResultsInvalid as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    except ResultsConflict as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc

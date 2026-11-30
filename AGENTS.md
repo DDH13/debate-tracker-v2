@@ -166,6 +166,24 @@ is covered automatically, and a new public write must be added there deliberatel
   merge service's. **A new tournament-scoped FK to debater / judge / institution belongs in
   the split as well as the merge.** The console's "Fix identity" section (admin debater, judge
   and school pages) drives both merge and split.
+- `app/services/results.py` — results data for the `/data` UI section (board-only endpoints in
+  `app/api/v1/endpoints/admin/results.py`). **Winner rule** (`recompute_debate_winner`, the one copy,
+  used by the ballot endpoints and the importer): majority of counted (non-discarded) ballots; a tie or no
+  counted ballot **clears** it; a debate with no ballots at all keeps a hand-set winner (deleting the last
+  ballot clears it, `keep_manual=False`). `PATCH /debates/{id}` may change `winner` only while the debate
+  has no counted ballot (else 409 "the winner follows the ballots"). **Score sheets** (`validate_sheet`,
+  `set_ballot_scores`): 0-8 rows (partial and iron-person sheets are what the importer stores), each
+  `(side, position)` once (422, checked up front), each debater on that side's team; the category rules
+  stay on `SpeakerScoreCreate`. `PUT /admin/debates/{id}/ballots/{judge_id}` is the atomic upsert (judge on
+  the panel, recompute, returns the sheet); `GET /admin/debates/{id}/sheet` feeds the editor.
+  **Attention flags** (`debate_facts`, computed from stored rows in grouped queries, never from the
+  import report, so a debate stays flagged until its data is fixed): `no_winner`, `no_panel`,
+  `no_ballots` (no counted ballot), `split_tie`, `scores_missing` (a counted ballot with < 6 substantive
+  rows). `GET /admin/tournaments/{id}/debates` (rounds + debates + flags) and `GET /admin/results/attention`
+  (tournaments with a flagged debate, newest first) share it; both keep a constant query count.
+  `GET /admin/tournaments/{id}/delete-info` counts what a delete removes, and
+  `DELETE /tournaments/{id}` also drops the profiles of debaters / judges left with no history.
+  Profiles still go stale after any results write until `POST /stats/refresh`.
 - `app/services/tabbycat.py` — importer that pulls a tournament from a
   [Tabbycat](https://tabbycat.readthedocs.io) instance. Tabbycat's model (BP-style 4-team
   debates, multiple motions per round, arbitrary scoring criteria) is richer than this

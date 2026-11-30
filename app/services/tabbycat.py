@@ -41,6 +41,7 @@ from app.models import (
     Tournament,
 )
 from app.services.institutions import find_matching_institution, school_relation, similar_institutions
+from app.services.results import recompute_debate_winner
 from app.services.text import institution_key, jaro_winkler, name_key, normalize_text, split_name, tidy_case
 
 logger = logging.getLogger(__name__)
@@ -927,29 +928,13 @@ def _import_ballots(
             _skip(report, f"{label}: {sheets} " + "; ".join(parts) + ", skipped", "ballot_no_winner")
 
         if any_ballot:
-            _recompute_debate_winner(session, debate)
+            recompute_debate_winner(session, debate)
 
         logger.info("debate %s: %d ballot(s), %d score(s)", debate.id, debate_ballots, debate_scores)
 
 
 def _join(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-
-
-def _recompute_debate_winner(session: Session, debate: Debate) -> None:
-    """Majority-vote winner. Mirrors `_recompute_debate_winner` in
-    app/api/v1/endpoints/ballots.py (kept separate since services shouldn't import
-    from the API layer)."""
-    ballots = session.exec(select(Ballot).where(Ballot.debate_id == debate.id)).all()
-    counted = [b for b in ballots if not b.discarded]
-    prop_votes = sum(1 for b in counted if b.winner == Side.PROP)
-    opp_votes = sum(1 for b in counted if b.winner == Side.OPP)
-    if prop_votes > opp_votes:
-        debate.winner = Side.PROP
-        session.add(debate)
-    elif opp_votes > prop_votes:
-        debate.winner = Side.OPP
-        session.add(debate)
 
 
 def _run_import(

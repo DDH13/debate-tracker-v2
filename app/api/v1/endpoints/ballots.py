@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import SQLModel, select
 
-from app.api.deps import SessionDep, get_or_404
+from app.api.deps import SessionDep, get_or_404, results_errors
 from app.models import (
     Ballot,
     BallotCreate,
@@ -17,8 +17,8 @@ from app.models import (
     SpeakerPosition,
     SpeakerScore,
     SpeakerScoreCreate,
-    TeamMember,
 )
+from app.services import results
 
 router = APIRouter(tags=["ballots"])
 
@@ -34,80 +34,6 @@ def _validate_judge_on_panel(session: SessionDep, debate_id: int, judge_id: int)
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Judge {judge_id} is not on the panel for debate {debate_id}",
         )
-
-
-def _validate_debater_on_side(
-    session: SessionDep, debate: Debate, score: SpeakerScoreCreate
-) -> None:
-    team_id = debate.prop_team_id if score.side == Side.PROP else debate.opp_team_id
-    member = session.exec(
-        select(TeamMember).where(
-            TeamMember.team_id == team_id, TeamMember.debater_id == score.debater_id
-        )
-    ).first()
-    if member is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"Debater {score.debater_id} is not a member of the {score.side.value} team",
-        )
-
-
-def _set_ballot_scores(
-    session: SessionDep,
-    ballot: Ballot,
-    debate: Debate,
-    scores: list[SpeakerScoreCreate],
-) -> None:
-    if len(scores) != 8:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="A score sheet must have exactly 8 rows (positions 1-4 for both sides)",
-        )
-    for score in scores:
-        _validate_debater_on_side(session, debate, score)
-
-    for existing in list(ballot.scores):
-        session.delete(existing)
-    session.flush()
-
-    rows = [
-        SpeakerScore.model_validate(score, update={"ballot_id": ballot.id}) for score in scores
-    ]
-    session.add_all(rows)
-    try:
-        session.flush()
-    except IntegrityError as exc:
-        session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Duplicate (side, position) row on this ballot",
-        ) from exc
-
-    for side in (Side.PROP, Side.OPP):
-        substantive_debaters = {
-            row.debater_id
-            for row in rows
-            if row.side == side and row.position != SpeakerPosition.REPLY
-        }
-        if len(substantive_debaters) != 3:
-            session.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=f"{side.value} side must have 3 distinct debaters across positions 1-3",
-            )
-
-
-def _recompute_debate_winner(session: SessionDep, debate: Debate) -> None:
-    ballots = session.exec(select(Ballot).where(Ballot.debate_id == debate.id)).all()
-    counted = [b for b in ballots if not b.discarded]
-    prop_votes = sum(1 for b in counted if b.winner == Side.PROP)
-    opp_votes = sum(1 for b in counted if b.winner == Side.OPP)
-    if prop_votes > opp_votes:
-        debate.winner = Side.PROP
-        session.add(debate)
-    elif opp_votes > prop_votes:
-        debate.winner = Side.OPP
-        session.add(debate)
 
 
 # --- Panel allocation ---
@@ -181,6 +107,9 @@ def remove_debate_judge(debate_id: int, judge_id: int, session: SessionDep) -> N
 def create_ballot(debate_id: int, ballot_in: BallotCreate, session: SessionDep) -> Ballot:
     debate = get_or_404(session, Debate, debate_id)
     _validate_judge_on_panel(session, debate_id, ballot_in.judge_id)
+    if ballot_in.scores is not None:
+        with results_errors():
+            results.validate_sheet(session, debate, ballot_in.scores)
 
     ballot = Ballot(debate_id=debate_id, judge_id=ballot_in.judge_id, winner=ballot_in.winner)
     session.add(ballot)
@@ -194,9 +123,10 @@ def create_ballot(debate_id: int, ballot_in: BallotCreate, session: SessionDep) 
         ) from exc
 
     if ballot_in.scores is not None:
-        _set_ballot_scores(session, ballot, debate, ballot_in.scores)
+        with results_errors():
+            results.set_ballot_scores(session, ballot, debate, ballot_in.scores)
 
-    _recompute_debate_winner(session, debate)
+    results.recompute_debate_winner(session, debate)
     session.commit()
     session.refresh(ballot)
     return ballot
@@ -219,7 +149,8 @@ def update_ballot(ballot_id: int, ballot_in: BallotUpdate, session: SessionDep) 
     debate = get_or_404(session, Debate, ballot.debate_id)
     ballot.sqlmodel_update(ballot_in.model_dump(exclude_unset=True))
     session.add(ballot)
-    _recompute_debate_winner(session, debate)
+    session.flush()
+    results.recompute_debate_winner(session, debate)
     session.commit()
     session.refresh(ballot)
     return ballot
@@ -231,7 +162,7 @@ def delete_ballot(ballot_id: int, session: SessionDep) -> None:
     debate = get_or_404(session, Debate, ballot.debate_id)
     session.delete(ballot)
     session.flush()
-    _recompute_debate_winner(session, debate)
+    results.recompute_debate_winner(session, debate, keep_manual=False)
     session.commit()
 
 
@@ -241,7 +172,8 @@ def replace_ballot_scores(
 ) -> Ballot:
     ballot = get_or_404(session, Ballot, ballot_id)
     debate = get_or_404(session, Debate, ballot.debate_id)
-    _set_ballot_scores(session, ballot, debate, scores_in)
+    with results_errors():
+        results.set_ballot_scores(session, ballot, debate, scores_in)
     session.commit()
     session.refresh(ballot)
     return ballot
