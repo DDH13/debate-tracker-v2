@@ -12,3 +12,6 @@ debate_tracker.db
 
 # Tournament lists for imports hold Tabbycat API keys
 scripts/tournaments.csv
+
+# Local agent notes (production access, deploy checks)
+instructions.md
