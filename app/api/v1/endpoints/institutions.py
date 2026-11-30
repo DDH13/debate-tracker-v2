@@ -131,4 +131,5 @@ def delete_institution(institution_id: int, session: SessionDep) -> None:
         )
 
     session.delete(institution)
+    merge.forget_dismissals(session, "institution", [institution_id])
     session.commit()

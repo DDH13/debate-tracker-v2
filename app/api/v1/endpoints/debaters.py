@@ -130,4 +130,5 @@ def delete_debater(debater_id: int, session: SessionDep) -> None:
     ).all():
         session.delete(profile)
     session.delete(debater)
+    merge.forget_dismissals(session, "debater", [debater_id])
     session.commit()

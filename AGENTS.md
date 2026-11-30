@@ -213,19 +213,28 @@ is covered automatically, and a new public write must be added there deliberatel
     suggests "new".
     Upstream institutions named Swing / Composite / Mixed / Independent aren't schools: their
     teams and new speakers get no school (`composite_school` info).
-  - **People** (`_upsert_person`): only a strong name (`_strong_name`: two words longer than an
-    initial) is matched or suggested by name; "Akindu" or "K. Perera" with a namesake is always
-    suggested "new". Both sides giving a different email or gender rules a namesake out of
-    matching / suggesting. Email matches need `_names_compatible` names; an unknown email still
-    falls through to name + school. **Judges represent different schools at different
-    tournaments**, so a judge with a strong name and exactly one eligible namesake anywhere is
-    linked with no decision (`how="name"`, `judge_other_school` info; their `institution_id` is
-    left alone); several copies raise a decision suggesting the one with the most panels. Each
-    adjudicator is listed once per tournament, so two of one name stay two judges
-    (`same_name_twice`, via `claimed`). Debaters do dedupe within a run by email / name +
-    school (reserves are listed on two teams). A debater namesake at another school who
-    debated within `DEBATER_RECENT_DAYS` gets no suggestion (may have switched schools); an
-    older one is suggested "new".
+  - **People** (`_upsert_person`): names are compared by `person_key` (`name_key` with dots and
+    spaces both separators: "S.M. Yuthmi" == "S. M. Yuthmi"), via a per-run, per-model index
+    `{person_key: [rows]}` (`_build_person_index`; rows created this run are added to it). Only a
+    strong name (`_strong_name`: two words longer than an initial) is matched or suggested by name;
+    "Akindu" or "K. Perera" with a namesake is always suggested "new". Both sides giving a different
+    email or gender rules a namesake out of matching / suggesting. Email matches need
+    `_names_compatible` names; an unknown email still falls through to name + school. **Judges
+    represent different schools at different tournaments**, so a judge with a strong name and exactly
+    one eligible namesake anywhere is linked with no decision (`how="name"`, `judge_other_school`
+    info; their `institution_id` is left alone); several copies raise a decision suggesting the one
+    with the most panels. Each adjudicator is listed once per tournament, so two of one name stay two
+    judges (`same_name_twice`, via `claimed`). Debaters do dedupe within a run by email / name +
+    school (reserves are listed on two teams). A debater namesake at another school who debated
+    within `DEBATER_RECENT_DAYS` gets no suggestion (may have switched schools); an older one is
+    suggested "new".
+    **Close names** (`text.name_relation`: `spelling` = exactly one word spelt differently,
+    `middle` name added / dropped, `reordered`, `initials`; "Sethula Senhas" / "Sethuja Sehas" differ
+    in two words so are unrelated) are never linked silently. With no exact namesake and a strong
+    name, eligible close rows (not created or claimed this run, no email / gender conflict; for
+    debaters a related school: same / unknown / `school_relation` same or subset, judges any school)
+    raise a `person_similar` decision. One candidate is preselected (judges: the busiest), several
+    leave it to a human; a dry run applies the suggestion like `person_namesake`; "new" rules it out.
   - `ImportOverrides` (upstream URL -> local id or `"new"`, per kind) applies the decisions.
     `tournament_date` is used for `tournament.date` only when no round has `starts_at`.
     An id override wins over every match; `"new"` only rules out the fuzzy candidates /
@@ -263,6 +272,21 @@ is covered automatically, and a new public write must be added there deliberatel
     `decision`; the check preselects each suggestion. `settings.import_run_inline` (True in
     `conftest.py`) runs jobs inside the request; `conftest.py` also points the staging dir at
     `tmp_path`.
+- **Merge screen** (`app/services/merge_candidates.py`, `admin/merge.py` at `/admin/merge`,
+  board-only): `GET /admin/merge/{schools|debaters|judges}` lists groups `{reasons, same_tournament,
+  members}` of likely duplicates with per-member stats (grouped queries, constant count; asserted in
+  `tests/test_merge_candidates.py`). People are related by equal `person_key` ("same name") or
+  `name_relation`; debaters only at a related school (the `schools.py` derived school), judges
+  anywhere; schools by `institution_key` equality, `school_relation` same ("spelling") or subset
+  ("extra words", listed last). `same_tournament` lists tournaments where two members both
+  appear (likely two people). `POST /admin/merge/{kind}` `{target_id, source_ids}` merges all sources
+  in one commit (`merge_debaters_many` / `merge_judges_many`, built on non-committing
+  `_merge_*_into`; schools reuse `merge_institutions`) and any failure rolls everything back;
+  `POST .../dismiss` `{ids}` marks every pair "not the same". Those marks are `MergeDismissal` rows
+  (`kind`, `low_id < high_id`, unique per pair, no FK because the ids span tables): merges and
+  `delete_*` remove the rows that mention the removed ids (`merge.forget_dismissals`) - a new
+  mergeable kind must do the same. `find_duplicates` (`/admin/{debaters,judges}/duplicates`) stays
+  exact-name, keyed by `person_key`, any school.
 - Static routes such as `/merge`, `/duplicates`, `/similar`, `/merge-info` must be declared
   **before** `/{id}` in their router, or the int path parameter claims them and returns 422.
 - Auth: `app/models/user.py` (`User`, `AuthSession`), `app/core/security.py` (argon2 via

@@ -5,12 +5,9 @@ from typing import Literal
 from sqlmodel import Session, SQLModel, select
 
 from app.models import Institution
-from app.services.text import institution_key, jaro_winkler, normalize_text, school_tokens
+from app.services.text import institution_key, jaro_winkler, normalize_text, same_word, school_tokens
 
 SchoolRelation = Literal["same", "subset", "different"]
-# Two school words are a spelling variant of each other at this Jaro-Winkler score, provided they
-# start with the same letter (so "nalanda" is never "ananda") and are at least 4 letters long.
-_WORD_VARIANT_SCORE = 0.92
 
 
 class SimilarInstitution(SQLModel):
@@ -30,12 +27,6 @@ def find_matching_institution(session: Session, name: str) -> Institution | None
         if institution_key(institution.name) == key:
             return institution
     return None
-
-
-def _same_word(a: str, b: str) -> bool:
-    if a == b:
-        return True
-    return min(len(a), len(b)) >= 4 and a[0] == b[0] and jaro_winkler(a, b) >= _WORD_VARIANT_SCORE
 
 
 def school_relation(a: str, b: str) -> SchoolRelation:
@@ -58,7 +49,7 @@ def school_relation(a: str, b: str) -> SchoolRelation:
     for word in left:
         hit = next((j for j in unmatched if right[j] == word), None)
         if hit is None:
-            hit = next((j for j in unmatched if _same_word(word, right[j])), None)
+            hit = next((j for j in unmatched if same_word(word, right[j])), None)
         left_hits.append(hit is not None)
         if hit is not None:
             unmatched.remove(hit)

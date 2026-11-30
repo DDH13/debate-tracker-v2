@@ -112,4 +112,5 @@ def delete_judge(judge_id: int, session: SessionDep) -> None:
     for profile in session.exec(select(JudgeProfile).where(JudgeProfile.judge_id == judge_id)).all():
         session.delete(profile)
     session.delete(judge)
+    merge.forget_dismissals(session, "judge", [judge_id])
     session.commit()

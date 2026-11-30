@@ -42,7 +42,16 @@ from app.models import (
 )
 from app.services.institutions import find_matching_institution, school_relation, similar_institutions
 from app.services.results import recompute_debate_winner
-from app.services.text import institution_key, jaro_winkler, name_key, normalize_text, split_name, tidy_case
+from app.services.text import (
+    institution_key,
+    jaro_winkler,
+    name_key,
+    name_relation,
+    normalize_text,
+    person_key,
+    split_name,
+    tidy_case,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -485,10 +494,34 @@ def _conflicts(person, email: str | None, gender: str | None) -> bool:
 def _names_compatible(a: str, b: str) -> bool:
     """For an email match: the same name, or the same surname and first initial ("Kamal
     Perera" / "K. Perera"). A shared school or coach email under someone else's name isn't."""
-    left, right = name_key(a).replace(".", " ").split(), name_key(b).replace(".", " ").split()
+    left, right = person_key(a).split(), person_key(b).split()
     if not left or not right:
         return False
     return left == right or (left[-1] == right[-1] and left[0][0] == right[0][0])
+
+
+PersonIndex = dict[str, list]
+
+
+def _build_person_index(session: Session, model: type[Debater] | type[Judge]) -> PersonIndex:
+    """Every existing person by `person_key`, in id order. Built once per model per import (a few
+    hundred rows): SQL `lower()` can't apply `person_key`, and one query beats one per speaker."""
+    index: PersonIndex = {}
+    for person in session.exec(select(model).order_by(model.id)).all():
+        index.setdefault(person_key(person.full_name), []).append(person)
+    return index
+
+
+def _related_school(session: Session, a: int | None, b: int | None, cache: dict[int, str]) -> bool:
+    """Two debaters' schools could be one school: the same row, either unknown, or names that
+    are `same` / `subset` (a typo'd or branch-less duplicate)."""
+    if a is None or b is None or a == b:
+        return True
+    for id_ in (a, b):
+        if id_ not in cache:
+            institution = session.get(Institution, id_)
+            cache[id_] = institution.name if institution else ""
+    return school_relation(cache[a], cache[b]) in ("same", "subset")
 
 
 def _namesake_issue(
@@ -552,6 +585,7 @@ def _upsert_person(
     created_ids: set[int] | None = None,
     claimed: dict[int, str | None] | None = None,
     preview: bool = False,
+    index: PersonIndex | None = None,
 ) -> _PersonResolution:
     """Resolve one upstream speaker/adjudicator to a local row.
 
@@ -565,10 +599,17 @@ def _upsert_person(
     3. Email, when the names are compatible (`_names_compatible`). An email held by someone
        with another name is an `email_other_name` decision, suggested "new".
     4. A strong name (`_strong_name`) at the same school, with no conflicting email / gender.
+       Names are compared by `person_key`, so "S.M. Yuthmi" and "S. M. Yuthmi" are one name.
     5. A judge with a strong name and exactly one namesake anywhere (judges represent different
        schools at different tournaments), again with no conflict.
 
     Otherwise a new row is created, and any namesakes become a `person_namesake` decision.
+    With no namesake at all, a strong name that is only *close* to an existing one
+    (`name_relation`: spelling, middle name, reordered, initials) becomes a `person_similar`
+    decision, never a silent match. Candidates are not created this run, not taken by another
+    upstream person this run, have no email / gender conflict and, for debaters, a related school
+    (same, unknown, or `school_relation` same / subset); judges ignore school. One eligible
+    candidate is suggested (judges: the one with most panels); several leave it to a human.
     Weak names and conflicting namesakes are never suggested. For judges, `claimed` maps each
     local row this run resolved to the upstream URL it went to: a second adjudicator never takes
     a claimed row (two judges of one name in one tournament stay apart, `same_name_twice`).
@@ -582,7 +623,8 @@ def _upsert_person(
     last_name = normalize_text(last_name) or None
     email = email.strip() if email else None
     kind = model.__name__.lower()
-    nkey = name_key(name)
+    nkey = person_key(name)
+    index = index if index is not None else _build_person_index(session, model)
     strong = _strong_name(name)
     if kind == "judge" and source_url:
         key: tuple = ("url", source_url)
@@ -644,11 +686,7 @@ def _upsert_person(
             email_holder = holder
 
     if strong:
-        for existing in session.exec(
-            select(model)
-            .where(func.lower(model.full_name) == nkey, model.institution_id == institution_id)
-            .order_by(model.id)
-        ).all():
+        for existing in [p for p in index.get(nkey, []) if p.institution_id == institution_id]:
             if not free(existing):
                 kept_apart.append(existing)
             elif not _conflicts(existing, email, gender):
@@ -662,7 +700,7 @@ def _upsert_person(
         if choice == "new"
         else [
             n
-            for n in session.exec(select(model).where(func.lower(model.full_name) == nkey).order_by(model.id)).all()
+            for n in index.get(nkey, [])
             if n.id not in created_ids
         ]
     )
@@ -672,15 +710,44 @@ def _upsert_person(
         logger.debug("Judge %r matched namesake id=%s at another school (upstream %s)", name, eligible[0].id, source_url)
         return resolved(eligible[0], False, "name-any")
 
+    similar: list = []
+    if strong and choice != "new" and not namesakes:
+        school_names: dict[int, str] = {}
+        for rows in index.values():
+            for row in rows:
+                if (
+                    row.id not in created_ids
+                    and free(row)
+                    and claimed.get(row.id, source_url) == source_url
+                    and not _conflicts(row, email, gender)
+                    and name_relation(name, row.full_name) is not None
+                    and (kind == "judge" or _related_school(session, institution_id, row.institution_id, school_names))
+                ):
+                    similar.append(row)
+        similar.sort(key=lambda n: n.id)
+        eligible = similar
+
     ids = [n.id for n in eligible]
-    if not namesakes:
+    if not namesakes and not similar:
         suggestion: Choice | None = "new"
+    elif similar and kind != "judge":
+        suggestion = similar[0].id if len(similar) == 1 else None
     elif kind == "judge":
         suggestion = _suggest_person(eligible, institution_id, kind, activity=_judge_activity(session, ids) if ids else {})
     else:
         recent = _recent_debaters(session, ids) if ids else set()
         suggestion = _suggest_person(eligible, institution_id, kind, recent=recent)
-    if preview and isinstance(suggestion, int):
+    if similar:
+        # A decision, never an automatic link; with a preview the suggestion is applied.
+        listed = [*similar, email_holder] if email_holder is not None else similar
+        if preview and isinstance(suggestion, int):
+            person = next(n for n in similar if n.id == suggestion)
+            _namesake_issue(
+                session, report, model, kind, name, upstream_name, source_url, listed, suggestion, preview,
+                code="person_similar", reason="similar name to",
+            )
+            return resolved(person, False, "suggested")
+    elif preview and isinstance(suggestion, int):
         person = next(n for n in namesakes if n.id == suggestion)
         _namesake_issue(session, report, model, kind, name, upstream_name, source_url, namesakes, suggestion, preview)
         return resolved(person, False, "suggested")
@@ -698,6 +765,7 @@ def _upsert_person(
     session.add(person)
     session.flush()
     created_ids.add(person.id)
+    index.setdefault(nkey, []).append(person)
     logger.debug("%s %r created id=%s key=%r (upstream %s)", model.__name__, name, person.id, key, source_url)
 
     if kept_apart:
@@ -714,6 +782,12 @@ def _upsert_person(
         if email_holder is not None and all(n.id != email_holder.id for n in namesakes):
             namesakes = [*namesakes, email_holder]
         _namesake_issue(session, report, model, kind, name, upstream_name, source_url, namesakes, suggestion)
+    elif similar:
+        listed = [*similar, email_holder] if email_holder is not None else similar
+        _namesake_issue(
+            session, report, model, kind, name, upstream_name, source_url, listed, suggestion,
+            code="person_similar", reason="similar name to",
+        )
     elif email_holder is not None:
         _namesake_issue(
             session,
@@ -997,6 +1071,10 @@ def _run_import(
         )
     created_ids: dict[str, set[int]] = {"institution": set(), "debater": set(), "judge": set()}
     claimed: dict[str, dict[int, str | None]] = {"debater": {}, "judge": {}}
+    person_index: dict[str, PersonIndex] = {
+        "debater": _build_person_index(session, Debater),
+        "judge": _build_person_index(session, Judge),
+    }
     logger.info("tournament local_id=%s name=%r abbr=%r", tournament.id, tournament.name, tournament.abbr)
 
     institution_by_url: dict[str, int] = {}
@@ -1177,6 +1255,7 @@ def _run_import(
                     overrides=overrides.debaters,
                     created_ids=created_ids["debater"],
                     claimed=claimed["debater"],
+                    index=person_index["debater"],
                     preview=preview,
                 )
                 debater = res.person
@@ -1267,6 +1346,7 @@ def _run_import(
                 overrides=overrides.judges,
                 created_ids=created_ids["judge"],
                 claimed=claimed["judge"],
+                index=person_index["judge"],
                 preview=preview,
             )
             judge = res.person

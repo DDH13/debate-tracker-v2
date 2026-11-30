@@ -27,7 +27,7 @@ from app.models import (
     Tournament,
 )
 from app.services import imports as service
-from app.services.tabbycat import ImportBlocked, ImportOverrides, import_tournament
+from app.services.tabbycat import _GENDER_MAP, ImportBlocked, ImportOverrides, import_tournament
 from tests.test_tabbycat_import import BASE_URL, SLUG, register_routes, u
 
 IMPORTS = "/api/v1/admin/imports"
@@ -816,3 +816,123 @@ def test_debates_without_a_winner_are_summarised_with_readable_names(session: Se
     [summary] = [i for i in report.issues if i.code == "debates_without_winner"]
     assert summary.message.startswith("1 of 1 debates will be imported without a winner (R1 1 of 1)")
     assert report.ballots == 0
+
+
+# --- close names -------------------------------------------------------------------------------
+
+
+def _debater_at(session: Session, name: str, school: Institution | None) -> Debater:
+    debater = Debater(full_name=name, institution_id=school.id if school else None)
+    session.add(debater)
+    session.flush()
+    return debater
+
+
+def test_punctuation_variant_of_a_name_matches_silently(client: TestClient, session: Session) -> None:
+    school = Institution(name="Royal College Colombo")
+    session.add(school)
+    session.flush()
+    existing = _debater_at(session, "S. M. Yuthmi Vinethya", school)
+    session.commit()
+    with respx.mock:
+        register_simple("open", school="Royal College Colombo", speakers=["S.M.Yuthmi Vinethya"])
+        job = _create(client, "open")["jobs"][0]
+    assert not _issues(job, "person_namesake") and not _issues(job, "person_similar")
+    res = next(r for r in job["report"]["resolutions"] if r["upstream_name"] == "S.M.Yuthmi Vinethya")
+    assert res["local_id"] == existing.id
+
+
+def test_close_name_at_the_same_school_is_a_preselected_decision(client: TestClient, session: Session) -> None:
+    school = Institution(name="Royal College Colombo")
+    session.add(school)
+    session.flush()
+    existing = _debater_at(session, "Rachel Schokman", school)
+    session.commit()
+    with respx.mock:
+        register_simple("open", school="Royal College Colombo", speakers=["Rachel Shockman"])
+        job = _create(client, "open")["jobs"][0]
+    [similar] = _issues(job, "person_similar")
+    assert similar["severity"] == "decision" and similar["suggested"] == existing.id
+    assert [c["id"] for c in similar["candidates"]] == [existing.id]
+    # The dry run applies the suggestion; nothing is linked without the decision row.
+    res = next(r for r in job["report"]["resolutions"] if r["upstream_name"] == "Rachel Shockman")
+    assert res["local_id"] == existing.id and res["how"] == "suggested"
+
+
+def test_close_name_at_an_unrelated_school_is_not_offered(client: TestClient, session: Session) -> None:
+    home, other = Institution(name="Royal College Colombo"), Institution(name="Visakha Vidyalaya")
+    session.add_all([home, other])
+    session.flush()
+    _debater_at(session, "Rachel Schokman", other)
+    session.commit()
+    with respx.mock:
+        register_simple("open", school="Royal College Colombo", speakers=["Rachel Shockman"])
+        job = _create(client, "open")["jobs"][0]
+    assert not _issues(job, "person_similar")
+
+
+def test_close_name_at_a_misspelt_duplicate_school_is_offered(client: TestClient, session: Session) -> None:
+    typo, home = Institution(name="Gateway Collge Dehiwala"), Institution(name="Gateway College Dehiwala")
+    session.add_all([typo, home])
+    session.flush()
+    existing = _debater_at(session, "Rachel Schokman", typo)
+    session.commit()
+    with respx.mock:
+        register_simple("open", school="Gateway College Dehiwala", speakers=["Rachel Shockman"])
+        job = _create(client, "open")["jobs"][0]
+    [similar] = _issues(job, "person_similar")
+    assert similar["suggested"] == existing.id
+
+
+def test_two_close_candidates_get_no_preselection(client: TestClient, session: Session) -> None:
+    school = Institution(name="Royal College Colombo")
+    session.add(school)
+    session.flush()
+    _debater_at(session, "Rachel Schokman", school)
+    _debater_at(session, "Rachel Shokman", school)
+    session.commit()
+    with respx.mock:
+        register_simple("open", school="Royal College Colombo", speakers=["Rachel Shockman"])
+        job = _create(client, "open")["jobs"][0]
+    [similar] = _issues(job, "person_similar")
+    assert similar["suggested"] is None and len(similar["candidates"]) == 2
+
+
+def test_close_name_taken_by_another_speaker_this_run_is_excluded(client: TestClient, session: Session) -> None:
+    school = Institution(name="Royal College Colombo")
+    session.add(school)
+    session.flush()
+    _debater_at(session, "Rachel Schokman", school)
+    session.commit()
+    with respx.mock:
+        # The exact name takes the existing row, so the variant is a different person.
+        register_simple("open", school="Royal College Colombo", speakers=["Rachel Schokman", "Rachel Shockman"])
+        job = _create(client, "open")["jobs"][0]
+    assert not [i for i in _issues(job, "person_similar") if i["upstream_name"] == "Rachel Shockman"]
+
+
+def test_conflicting_gender_rules_out_a_close_name(client: TestClient, session: Session) -> None:
+    school = Institution(name="Royal College Colombo")
+    session.add(school)
+    session.flush()
+    judge = _judge_with_panels(session, "Thithira Jayakody", school, 1)
+    judge.gender = _GENDER_MAP["M"]
+    session.add(judge)
+    session.commit()
+    with respx.mock:
+        register_simple("open", school="Royal College Colombo", judges=[{"name": "Thithira Jayakodi", "gender": "F"}])
+        job = _create(client, "open")["jobs"][0]
+    assert not _issues(job, "person_similar")
+
+
+def test_close_judge_name_at_another_school_is_a_decision(client: TestClient, session: Session) -> None:
+    home, elsewhere = Institution(name="Royal College Colombo"), Institution(name="Visakha Vidyalaya")
+    session.add_all([home, elsewhere])
+    session.flush()
+    judge = _judge_with_panels(session, "Thithira Jayakody", elsewhere, 2)
+    session.commit()
+    with respx.mock:
+        register_simple("open", school="Royal College Colombo", judges=["Thithira Jayakodi"])
+        job = _create(client, "open")["jobs"][0]
+    [similar] = _issues(job, "person_similar")
+    assert similar["kind"] == "judge" and similar["suggested"] == judge.id
