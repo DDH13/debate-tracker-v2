@@ -205,3 +205,11 @@ def test_delete_info_counts_and_profile_cleanup(client: TestClient, session: Ses
     session.expire_all()
     assert session.exec(select(DebaterProfile).where(DebaterProfile.debater_id == debater_id)).first() is None
     assert client.get(f"{ADMIN}/tournaments/{tid}/delete-info").status_code == 404
+
+
+def test_admin_judge_list_searches_by_name(client: TestClient) -> None:
+    for name in ("Amara Perera", "Kamal Silva"):
+        client.post(f"{API}/judges", json={"full_name": name})
+    hits = client.get(f"{ADMIN}/judges", params={"q": "amara"}).json()
+    assert [j["full_name"] for j in hits] == ["Amara Perera"]
+    assert len(client.get(f"{ADMIN}/judges", params={"q": "  "}).json()) == 2
