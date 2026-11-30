@@ -179,7 +179,7 @@ is covered automatically, and a new public write must be added there deliberatel
   **Attention flags** (`debate_facts`, computed from stored rows in grouped queries, never from the
   import report, so a debate stays flagged until its data is fixed): `no_winner`, `no_panel`,
   `no_ballots` (no counted ballot), `split_tie`, `scores_missing` (a counted prelim ballot with < 6
-  substantive rows; elim ballots need only the winner). `GET /admin/tournaments/{id}/debates` (rounds + debates + flags) and `GET /admin/results/attention`
+  substantive rows; elim and forfeit ballots need only the winner). `GET /admin/tournaments/{id}/debates` (rounds + debates + flags) and `GET /admin/results/attention`
   (tournaments with a flagged debate, newest first) share it; both keep a constant query count.
   `GET /admin/tournaments/{id}/teams` (teams with school, members, debate count) feeds the Teams tab.
   `GET /admin/tournaments/{id}/delete-info` counts what a delete removes, and

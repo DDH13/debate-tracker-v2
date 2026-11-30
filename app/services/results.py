@@ -32,7 +32,8 @@ Flag = Literal["no_winner", "no_panel", "no_ballots", "split_tie", "scores_missi
 FLAGS: tuple[Flag, ...] = ("no_winner", "no_panel", "no_ballots", "split_tie", "scores_missing")
 
 # A full sheet has positions 1-3 for both sides; a counted prelim ballot with fewer substantive
-# rows than this is "missing scores". Elim ballots only need the winner, so they're never flagged.
+# rows than this is "missing scores". Elim ballots only need the winner and a forfeit has no
+# speeches, so neither is flagged.
 SUBSTANTIVE_ROWS = 6
 
 
@@ -219,7 +220,7 @@ def debate_facts(session: Session, tournament_id: int | None = None) -> dict[int
     ).all()
     ballots = {row[0]: row[1:] for row in ballot_rows}
 
-    # Counted prelim ballots with too few substantive rows, per debate.
+    # Counted prelim ballots (not forfeits) with too few substantive rows, per debate.
     short = defaultdict(int)
     for debate_id, rows in session.exec(
         _in_scope(
@@ -233,7 +234,11 @@ def debate_facts(session: Session, tournament_id: int | None = None) -> dict[int
                 & (col(SpeakerScore.position) != SpeakerPosition.REPLY),
                 isouter=True,
             )
-            .where(col(Ballot.discarded).is_(False), col(Round.isElimination).is_(False))
+            .where(
+                col(Ballot.discarded).is_(False),
+                col(Ballot.forfeit).is_(False),
+                col(Round.isElimination).is_(False),
+            )
             .group_by(Ballot.id, Ballot.debate_id),
             col(Ballot.debate_id),
             tournament_id,
