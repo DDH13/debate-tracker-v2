@@ -186,6 +186,24 @@ def test_school_relation(a: str, b: str, relation: str) -> None:
 # --- person_key / name_relation ---
 
 
+def test_person_key_drops_emoji_and_symbols() -> None:
+    assert person_key("Vidath Marasinghe 🥈") == person_key("Vidath Marasinghe") == "vidath marasinghe"
+    assert person_key("Vidath Marasinghe🥈") == "vidath marasinghe"
+    assert person_key("🏆 Vidath ❤️ Marasinghe 👨‍👩‍👧") == "vidath marasinghe"
+    assert person_key("Vidath - Marasinghe") == "vidath marasinghe"
+    # Hyphens and apostrophes inside a word, digits and Sinhala / Tamil script stay.
+    assert person_key("Anne-Marie O'Neil") == "anne-marie o'neil"
+    assert person_key("Debater 2") == "debater 2"
+    assert person_key("කවිඳු පෙරේරා") == "කවිඳු පෙරේරා"
+    assert person_key("ஸ்ரீ ராம்") == "ஸ்ரீ ராம்"
+    assert person_key("🥈") == ""
+
+
+def test_name_relation_sees_through_emoji() -> None:
+    assert name_relation("Vidath Marasinghe", "Vidath Marasinghe 🥈") is None  # same key
+    assert name_relation("Vihanga Lokuliyana", "Vihanga Senith Lokuliyana 🥇") == "middle"
+
+
 def test_person_key_ignores_dots_and_spacing_of_initials() -> None:
     assert person_key("S.M.Yuthmi Vinethya") == person_key("S. M. Yuthmi Vinethya") == "s m yuthmi vinethya"
     assert person_key("M.Sainath") == person_key("M. Sainath")

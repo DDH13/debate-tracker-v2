@@ -215,7 +215,8 @@ is covered automatically, and a new public write must be added there deliberatel
     Upstream institutions named Swing / Composite / Mixed / Independent aren't schools: their
     teams and new speakers get no school (`composite_school` info).
   - **People** (`_upsert_person`): names are compared by `person_key` (`name_key` with dots and
-    spaces both separators: "S.M. Yuthmi" == "S. M. Yuthmi"), via a per-run, per-model index
+    spaces both separators, emoji / symbols dropped: "S.M. Yuthmi" == "S. M. Yuthmi",
+    "Vidath Marasinghe 🥈" == "Vidath Marasinghe"), via a per-run, per-model index
     `{person_key: [rows]}` (`_build_person_index`; rows created this run are added to it). Only a
     strong name (`_strong_name`: two words longer than an initial) is matched or suggested by name;
     "Akindu" or "K. Perera" with a namesake is always suggested "new". Both sides giving a different

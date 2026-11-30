@@ -68,6 +68,7 @@ def test_debater_groups_and_reasons(client: TestClient, session: Session) -> Non
     initials = [_debater(session, "B.S.Jayawardhana", school), _debater(session, "Binadee S. Jayawardhana", school)]
     unrelated = [_debater(session, "Sethula Senhas", school), _debater(session, "Sethuja Sehas", school)]
     elsewhere = [_debater(session, "Gavin Senaratne", school), _debater(session, "Gavin Senarathne", other)]
+    emoji = [_debater(session, "Vidath Marasinghe", school), _debater(session, "Vidath Marasinghe 🥈", school)]
     session.commit()
 
     groups = client.get(f"{API}/debaters").json()
@@ -79,6 +80,7 @@ def test_debater_groups_and_reasons(client: TestClient, session: Session) -> Non
     assert by_ids[frozenset(d.id for d in initials)] == ["initials"]
     assert frozenset(d.id for d in unrelated) not in by_ids
     assert frozenset(d.id for d in elsewhere) not in by_ids  # two unrelated schools
+    assert by_ids[frozenset(d.id for d in emoji)] == ["same name"]  # tab decorations ignored
 
 
 def test_debater_school_follows_the_latest_team(client: TestClient, session: Session) -> None:

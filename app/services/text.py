@@ -180,10 +180,23 @@ def same_word(a: str, b: str) -> bool:
     return min(len(a), len(b)) >= 4 and a[0] == b[0] and jaro_winkler(a, b) >= _WORD_VARIANT_SCORE
 
 
+def _symbol_to_space(char: str) -> str:
+    """Emoji and other symbols (Unicode category S*, plus emoji variation selectors) become a
+    separator; letters, digits and combining marks (Sinhala / Tamil vowel signs) stay."""
+    if unicodedata.category(char).startswith("S") or "\ufe00" <= char <= "\ufe0f":
+        return " "
+    return char
+
+
 def person_key(name: str | None) -> str:
     """`name_key` with whitespace and dots both treated as separators, so "S.M.Yuthmi Vinethya"
-    and "S. M. Yuthmi Vinethya" share a key. Hyphens and apostrophes are untouched."""
-    return " ".join(t for t in re.split(r"[\s.]+", name_key(name)) if t)
+    and "S. M. Yuthmi Vinethya" share a key. Emoji and other symbols are dropped, since tabs
+    decorate names ("Vidath Marasinghe 🥈"), and so is a token left with no letter or digit
+    (a lone "-", an emoji joiner). Hyphens and apostrophes inside a word are untouched."""
+    cleaned = "".join(_symbol_to_space(c) for c in name_key(name))
+    return " ".join(
+        t for t in re.split(r"[\s.]+", cleaned) if any(c.isalnum() for c in t)
+    )
 
 
 NameRelation = Literal["spelling", "middle", "reordered", "initials"]
