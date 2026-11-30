@@ -275,7 +275,7 @@ def _count_flags(rows) -> dict[str, int]:
     return counts
 
 
-class TeamRef(SQLModel):
+class OverviewTeam(SQLModel):
     id: int
     name: str
 
@@ -283,8 +283,8 @@ class TeamRef(SQLModel):
 class DebateOverview(SQLModel):
     id: int
     room: str | None
-    prop: TeamRef
-    opp: TeamRef
+    prop: OverviewTeam
+    opp: OverviewTeam
     winner: Side | None
     panel_size: int
     ballots: int
@@ -303,7 +303,7 @@ class RoundOverview(SQLModel):
     debates: list[DebateOverview]
 
 
-class TournamentDebates(SQLModel):
+class TournamentDebatesOverview(SQLModel):
     tournament_id: int
     debates: int
     flagged: int
@@ -311,10 +311,10 @@ class TournamentDebates(SQLModel):
     rounds: list[RoundOverview]
 
 
-def tournament_debates(session: Session, tournament: Tournament) -> TournamentDebates:
+def tournament_debates(session: Session, tournament: Tournament) -> TournamentDebatesOverview:
     facts = debate_facts(session, tournament.id)
     teams = {
-        t.id: TeamRef(id=t.id, name=t.name)
+        t.id: OverviewTeam(id=t.id, name=t.name)
         for t in session.exec(select(Team).where(Team.tournament_id == tournament.id)).all()
     }
     rounds = session.exec(
@@ -344,7 +344,7 @@ def tournament_debates(session: Session, tournament: Tournament) -> TournamentDe
                 flags=fact.flags,
             )
         )
-    return TournamentDebates(
+    return TournamentDebatesOverview(
         tournament_id=tournament.id,
         debates=len(facts),
         flagged=sum(1 for f in facts.values() if f.flags),
@@ -498,7 +498,7 @@ def delete_tournament(session: Session, tournament: Tournament) -> None:
 # --- Ballot editor sheet ---
 
 
-class PersonRef(SQLModel):
+class SheetPerson(SQLModel):
     id: int
     name: str
 
@@ -513,7 +513,7 @@ class SheetPanelist(SQLModel):
 class SheetTeam(SQLModel):
     id: int
     name: str
-    members: list[PersonRef]
+    members: list[SheetPerson]
 
 
 class SheetScore(SQLModel):
@@ -558,7 +558,7 @@ class DebateSheet(SQLModel):
     opp: SheetTeam
     panel: list[SheetPanelist]
     ballots: list[SheetBallot]
-    other_judges: list[PersonRef]
+    other_judges: list[SheetPerson]
 
 
 def _name(person) -> str:
@@ -582,7 +582,7 @@ def debate_sheet(session: Session, debate: Debate) -> DebateSheet:
             .order_by(col(Debater.id))
         ).all()
         return SheetTeam(
-            id=t.id, name=t.name, members=[PersonRef(id=d.id, name=_name(d)) for d in members]
+            id=t.id, name=t.name, members=[SheetPerson(id=d.id, name=_name(d)) for d in members]
         )
 
     panel = session.exec(
@@ -662,6 +662,6 @@ def debate_sheet(session: Session, debate: Debate) -> DebateSheet:
             for b in ballots
         ],
         other_judges=[
-            PersonRef(id=j.id, name=_name(j)) for j in tournament_judges if j.id not in panel_ids
+            SheetPerson(id=j.id, name=_name(j)) for j in tournament_judges if j.id not in panel_ids
         ],
     )

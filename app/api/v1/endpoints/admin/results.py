@@ -22,8 +22,8 @@ def results_attention(session: SessionDep) -> list[results.AttentionRow]:
     return results.attention(session)
 
 
-@router.get("/tournaments/{tournament_id}/debates", response_model=results.TournamentDebates)
-def tournament_debates(tournament_id: int, session: SessionDep) -> results.TournamentDebates:
+@router.get("/tournaments/{tournament_id}/debates", response_model=results.TournamentDebatesOverview)
+def tournament_debates(tournament_id: int, session: SessionDep) -> results.TournamentDebatesOverview:
     return results.tournament_debates(session, get_or_404(session, Tournament, tournament_id))
 
 
