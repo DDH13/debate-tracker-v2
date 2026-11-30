@@ -168,8 +168,8 @@ is covered automatically, and a new public write must be added there deliberatel
   and school pages) drives both merge and split.
 - `app/services/results.py` — results data for the `/data` UI section (board-only endpoints in
   `app/api/v1/endpoints/admin/results.py`). **Winner rule** (`recompute_debate_winner`, the one copy,
-  used by the ballot endpoints and the importer): majority of counted (non-discarded) ballots; a tie or no
-  counted ballot **clears** it; a debate with no ballots at all keeps a hand-set winner (deleting the last
+  used by the ballot endpoints and the importer): majority of counted (non-discarded) ballots; a tie (a 1-1
+  split) goes to the chair's counted ballot; a tie with no counted chair ballot, or no counted ballot, **clears** it; a debate with no ballots at all keeps a hand-set winner (deleting the last
   ballot clears it, `keep_manual=False`). `PATCH /debates/{id}` may change `winner` only while the debate
   has no counted ballot (else 409 "the winner follows the ballots"). **Score sheets** (`validate_sheet`,
   `set_ballot_scores`): 0-8 rows (partial and iron-person sheets are what the importer stores), each
@@ -178,7 +178,7 @@ is covered automatically, and a new public write must be added there deliberatel
   the panel, recompute, returns the sheet); `GET /admin/debates/{id}/sheet` feeds the editor.
   **Attention flags** (`debate_facts`, computed from stored rows in grouped queries, never from the
   import report, so a debate stays flagged until its data is fixed): `no_winner`, `no_panel`,
-  `no_ballots` (no counted ballot), `split_tie`, `scores_missing` (a counted prelim ballot with < 6
+  `no_ballots` (no counted ballot), `split_tie` (a tie the chair didn't break), `scores_missing` (a counted prelim ballot with < 6
   substantive rows; elim and forfeit ballots need only the winner). `GET /admin/tournaments/{id}/debates` (rounds + debates + flags) and `GET /admin/results/attention`
   (tournaments with a flagged debate, newest first) share it; both keep a constant query count.
   `GET /admin/tournaments/{id}/teams` (teams with school, members, debate count) feeds the Teams tab.

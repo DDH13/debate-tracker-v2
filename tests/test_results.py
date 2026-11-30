@@ -118,6 +118,22 @@ def test_tie_clears_winner(client: TestClient) -> None:
     assert client.get(f"{API}/debates/{debate_id}").json()["winner"] is None
 
 
+def test_chair_breaks_a_split_tie(client: TestClient) -> None:
+    s = _build_debate_scaffold(client)
+    tid, debate_id = s["tournament"]["id"], s["debate"]["id"]
+    chair = client.post(f"{API}/judges", json={"full_name": "Chair"}).json()
+    added = client.post(f"{API}/debates/{debate_id}/judges", json={"judge_id": chair["id"], "is_chair": True})
+    assert added.status_code == 201
+    _ballot(client, debate_id, s["judges"][0]["id"], "prop")
+    chair_ballot = _ballot(client, debate_id, chair["id"], "opp").json()
+    assert client.get(f"{API}/debates/{debate_id}").json()["winner"] == "opp"
+    flags = _flags_by_debate(client, tid)[debate_id]
+    assert "split_tie" not in flags and "no_winner" not in flags
+    # A discarded chair ballot doesn't count: the panellist's is then the majority.
+    client.patch(f"{API}/ballots/{chair_ballot['id']}", json={"discarded": True})
+    assert client.get(f"{API}/debates/{debate_id}").json()["winner"] == "prop"
+
+
 def test_manual_winner_only_without_counted_ballots(client: TestClient) -> None:
     s = _build_debate_scaffold(client)
     debate_id = s["debate"]["id"]
