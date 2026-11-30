@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, func, or_, select
 
 from app.api.crud import ListParams, add_crud_routes
 from app.api.deps import SessionDep, get_or_404, merge_errors
@@ -53,13 +53,24 @@ def registry(
 def list_judge_records(
     session: SessionDep,
     institution_id: int | None = None,
+    q: str | None = None,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=100),
 ) -> list[Judge]:
-    """Full judge records, personal fields included."""
+    """Full judge records, personal fields included. `q` is a case-insensitive name search."""
     query = select(Judge).order_by(col(Judge.id))
     if institution_id is not None:
         query = query.where(Judge.institution_id == institution_id)
+    if q and q.strip():
+        first_last = func.trim(
+            func.coalesce(Judge.first_name, "") + " " + func.coalesce(Judge.last_name, "")
+        )
+        query = query.where(
+            or_(
+                col(Judge.full_name).icontains(q.strip(), autoescape=True),
+                first_last.icontains(q.strip(), autoescape=True),
+            )
+        )
     return list(session.exec(query.offset(offset).limit(limit)).all())
 
 

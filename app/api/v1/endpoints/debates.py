@@ -3,6 +3,7 @@ from sqlmodel import select
 
 from app.api.deps import SessionDep, get_or_404
 from app.models import Debate, DebateCreate, DebatePublic, DebateUpdate, Round, Team
+from app.services import results
 
 router = APIRouter(tags=["debates"])
 
@@ -58,7 +59,14 @@ def get_debate(debate_id: int, session: SessionDep) -> Debate:
 @router.patch("/debates/{debate_id}", response_model=DebatePublic)
 def update_debate(debate_id: int, debate_in: DebateUpdate, session: SessionDep) -> Debate:
     debate = get_or_404(session, Debate, debate_id)
-    debate.sqlmodel_update(debate_in.model_dump(exclude_unset=True))
+    changes = debate_in.model_dump(exclude_unset=True)
+    if "winner" in changes and changes["winner"] != debate.winner:
+        if results.counted_ballot_count(session, debate_id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The winner follows the ballots, edit those",
+            )
+    debate.sqlmodel_update(changes)
     session.add(debate)
     session.commit()
     session.refresh(debate)
