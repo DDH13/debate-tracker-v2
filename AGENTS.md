@@ -35,8 +35,9 @@ Hardening that lives in `app/main.py`: credentialed CORS only with an explicit
 `CORS_ORIGINS` list; `cross_site_write_guard` 403s any POST/PUT/PATCH/DELETE whose
 `Origin`/`Referer` is not the API's host, `X-Forwarded-Host` or a listed origin (off while the
 list is `*`; requests with neither header pass); `/health` does a `SELECT 1` (503 when it
-fails); the lifespan's schema work runs under `startup_lock()` (a Postgres advisory lock) and
-purges expired sessions. `POST /auth/login` is throttled per email and per IP
+fails); the lifespan's schema work runs in one `startup_transaction()` (a transaction-scoped
+`pg_advisory_xact_lock` with `lock_timeout`; never a session-level `pg_advisory_lock`, which
+Neon's transaction-mode pooler leaks) and purges expired sessions. `POST /auth/login` is throttled per email and per IP
 (`app/services/login_throttle.py`, in-process; `conftest.py` resets it per test) and passwords
 are capped at `MAX_PASSWORD_LENGTH`. List endpoints bound `offset` (`ge=0`) and `limit`
 (`ge=1`): a new one should too. `tests/test_production.py` covers all of this.
