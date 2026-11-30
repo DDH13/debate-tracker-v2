@@ -224,3 +224,13 @@ def test_tournament_teams_list_members_with_constant_queries(client: TestClient,
     assert_constant_queries(
         client, session, lambda d: f"{ADMIN}/tournaments/{d['tournament']['id']}/teams", tag="-tm"
     )
+
+
+def test_delete_team_in_a_debate_is_409(client: TestClient) -> None:
+    s = _build_debate_scaffold(client)
+    team_id = s["prop_team"]["id"]
+    blocked = client.delete(f"{API}/teams/{team_id}")
+    assert blocked.status_code == 409
+    assert "delete those first" in blocked.json()["detail"]
+    client.delete(f"{API}/debates/{s['debate']['id']}")
+    assert client.delete(f"{API}/teams/{team_id}").status_code == 204

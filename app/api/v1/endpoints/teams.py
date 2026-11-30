@@ -1,9 +1,10 @@
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import select
+from sqlmodel import col, func, or_, select
 
 from app.api.deps import SessionDep, get_or_404
 from app.models import (
+    Debate,
     Debater,
     Team,
     TeamCreate,
@@ -77,6 +78,16 @@ def update_team(team_id: int, team_in: TeamUpdate, session: SessionDep) -> Team:
 @router.delete("/teams/{team_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_team(team_id: int, session: SessionDep) -> None:
     team = get_or_404(session, Team, team_id)
+    debates = session.exec(
+        select(func.count())
+        .select_from(Debate)
+        .where(or_(col(Debate.prop_team_id) == team_id, col(Debate.opp_team_id) == team_id))
+    ).one()
+    if debates:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot delete team: it is in {debates} debate(s), delete those first",
+        )
     session.delete(team)
     session.commit()
 
