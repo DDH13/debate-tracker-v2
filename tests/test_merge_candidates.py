@@ -144,6 +144,24 @@ def test_school_groups_and_reasons(client: TestClient, session: Session) -> None
     assert groups[-1]["reasons"] == ["extra words"]  # extra-words groups come last
 
 
+def test_school_members_list_teams_debaters_and_judges(client: TestClient, session: Session) -> None:
+    school, twin = _school(session, "Ecole Internationale"), _school(session, "Ecole Internationale Kandy")
+    cup = _tournament(session, "First Cup", date(2026, 7, 3))
+    _play(session, _debater(session, "Nimali Perera", school), cup, school)
+    _play(session, _debater(session, "Amal Silva", school), cup, school)
+    session.add(Judge(full_name="Kasun Fernando", institution_id=twin.id))
+    session.commit()
+    (group,) = client.get(f"{API}/schools").json()
+    by_id = {m["id"]: m for m in group["members"]}
+    assert by_id[school.id]["debater_names"] == ["Amal Silva", "Nimali Perera"]
+    assert by_id[school.id]["judge_names"] == []
+    assert [(t["name"], t["tournament"]["name"]) for t in by_id[school.id]["team_list"]] == [
+        (n, "First Cup") for n in sorted(t["name"] for t in by_id[school.id]["team_list"])
+    ]
+    assert by_id[school.id]["teams"] == 2 and by_id[school.id]["debaters"] == 2
+    assert by_id[twin.id]["judge_names"] == ["Kasun Fernando"] and by_id[twin.id]["judges"] == 1
+
+
 # --- dismiss -------------------------------------------------------------------------------------
 
 

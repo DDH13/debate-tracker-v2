@@ -88,6 +88,12 @@ class JudgeCandidate(SQLModel):
     schools: list[str]
 
 
+class SchoolTeam(SQLModel):
+    id: int
+    name: str
+    tournament: MergeTournament
+
+
 class SchoolCandidate(SQLModel):
     id: int
     name: str
@@ -98,6 +104,10 @@ class SchoolCandidate(SQLModel):
     tournaments: list[MergeTournament]
     debaters: int
     judges: int
+    # The names behind the counts, so a human can tell whether two records are one school.
+    team_list: list[SchoolTeam]
+    debater_names: list[str]
+    judge_names: list[str]
     membership_years: list[int]
     registrations: int
 
@@ -401,27 +411,20 @@ def school_candidates(session: Session) -> list[SchoolGroup]:
     if not ids:
         return []
     schools = {i.id: i for i in session.exec(select(Institution).where(Institution.id.in_(ids))).all()}
-    team_counts: dict[int, int] = defaultdict(int)
+    teams: dict[int, list[SchoolTeam]] = defaultdict(list)
     tournaments: dict[int, dict[int, MergeTournament]] = defaultdict(dict)
-    for institution_id, tournament in session.exec(
-        select(Team.institution_id, Tournament)
-        .join(Tournament, Team.tournament_id == Tournament.id)
-        .where(Team.institution_id.in_(ids))
+    for team, tournament in session.exec(
+        select(Team, Tournament).join(Tournament, Team.tournament_id == Tournament.id).where(Team.institution_id.in_(ids))
     ).all():
-        team_counts[institution_id] += 1
-        tournaments[institution_id][tournament.id] = MergeTournament(
-            id=tournament.id, name=tournament.name, date=tournament.date
-        )
-    debaters = dict(
-        session.exec(
-            select(Debater.institution_id, func.count()).where(Debater.institution_id.in_(ids)).group_by(Debater.institution_id)
-        ).all()
-    )
-    judges = dict(
-        session.exec(
-            select(Judge.institution_id, func.count()).where(Judge.institution_id.in_(ids)).group_by(Judge.institution_id)
-        ).all()
-    )
+        ref = MergeTournament(id=tournament.id, name=tournament.name, date=tournament.date)
+        tournaments[team.institution_id][tournament.id] = ref
+        teams[team.institution_id].append(SchoolTeam(id=team.id, name=team.name, tournament=ref))
+    debaters: dict[int, list[str]] = defaultdict(list)
+    for d in session.exec(select(Debater).where(Debater.institution_id.in_(ids))).all():
+        debaters[d.institution_id].append(core.display_name(d.full_name, d.first_name, d.last_name))
+    judges: dict[int, list[str]] = defaultdict(list)
+    for j in session.exec(select(Judge).where(Judge.institution_id.in_(ids))).all():
+        judges[j.institution_id].append(core.display_name(j.full_name, j.first_name, j.last_name))
     years: dict[int, list[int]] = defaultdict(list)
     for institution_id, year in session.exec(
         select(Membership.institution_id, Membership.year).where(Membership.institution_id.in_(ids)).order_by(Membership.year)
@@ -448,10 +451,15 @@ def school_candidates(session: Session) -> list[SchoolGroup]:
                     code=schools[i].code,
                     kind=getattr(schools[i].kind, "value", schools[i].kind),
                     district=schools[i].district,
-                    teams=team_counts.get(i, 0),
+                    teams=len(teams[i]),
                     tournaments=_dated(list(tournaments[i].values())),
-                    debaters=debaters.get(i, 0),
-                    judges=judges.get(i, 0),
+                    debaters=len(debaters[i]),
+                    judges=len(judges[i]),
+                    team_list=sorted(
+                        teams[i], key=lambda t: (t.tournament.date or date.min, t.tournament.id, t.name.casefold())
+                    ),
+                    debater_names=sorted(debaters[i], key=str.casefold),
+                    judge_names=sorted(judges[i], key=str.casefold),
                     membership_years=years.get(i, []),
                     registrations=registrations.get(i, 0),
                 )
