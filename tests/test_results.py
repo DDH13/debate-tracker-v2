@@ -177,6 +177,24 @@ def test_overview_flags_and_attention(client: TestClient) -> None:
     assert overview["rounds"][0]["debates"][0]["panel_size"] == 3
 
 
+def test_scoreless_elim_ballots_are_not_flagged(client: TestClient) -> None:
+    s = _build_debate_scaffold(client)
+    tid, debate_id = s["tournament"]["id"], s["debate"]["id"]
+    resp = client.patch(f"{API}/rounds/{s['round']['id']}", json={"isElimination": True})
+    assert resp.status_code == 200, resp.text
+    for judge in s["judges"]:
+        assert _ballot(client, debate_id, judge["id"], "prop").status_code == 201
+    assert _flags_by_debate(client, tid)[debate_id] == []
+    assert client.get(f"{ADMIN}/results/attention").json() == []
+    # A partial sheet in an elim isn't flagged either.
+    p = s["prop_debaters"]
+    client.put(
+        f"{ADMIN}/debates/{debate_id}/ballots/{s['judges'][0]['id']}",
+        json={"winner": "prop", "scores": [_row(p[0], "prop", 1)]},
+    )
+    assert _flags_by_debate(client, tid)[debate_id] == []
+
+
 def test_overview_and_attention_query_counts_are_constant(client: TestClient, session: Session) -> None:
     assert_constant_queries(client, session, lambda d: f"{ADMIN}/tournaments/{d['tournament']['id']}/debates", tag="-ov")
     assert_constant_queries(client, session, lambda d: f"{ADMIN}/results/attention", tag="-at")

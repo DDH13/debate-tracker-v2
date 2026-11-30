@@ -80,6 +80,36 @@ not later ones.
   sees the UI's domain, so the session cookie stays first-party (`SameSite=Lax`). See
   `docs/deployment.md` for the alternative split-origin setup.
 - **Merging is not a deploy.** See Deploying above.
+- **Two board areas in the UI**, sharing one sign-in (`/admin/login`, session cookie):
+  - `/admin`, the **DC Console**: schools, finance, squads, trips, people, tasks, tournament
+    ops (registrations) and the judge registry.
+  - `/data`, **Results**: Tabbycat imports (`/data/imports`), Needs attention (`/data`),
+    tournament / round / team / debate editing, the ballot editor (`/data/debates/<id>`),
+    debater and judge add / edit / delete / merge / split, and Recompute stats
+    (`/data/stats`).
+
+  Both are board-only, and volunteers only get `/admin/my-tasks`. The old console URLs
+  (`/admin/imports`, `/admin/stats`, `/admin/participants`, `/admin/debaters/<id>`) redirect
+  to `/data`.
+- **Needs attention** is read from the stored data, not from an import report. A debate is
+  flagged while it has no winner, no panel, no counted ballot, a tied panel, or a prelim ballot
+  missing speeches, and it stays flagged until it is fixed. The flags come from
+  `GET /admin/results/attention` and `GET /admin/tournaments/{id}/debates`.
+- **The winner follows the ballots.** It is the majority of counted ballots. A tie, or
+  deleting the last counted ballot, clears it, and the editor asks before doing either.
+  A debate can have a winner set by hand only while it has no counted ballot.
+- **Tabbycat imports don't work on the Vercel deployment.** The runner is a background
+  thread, and Vercel freezes the function once the response is sent, so a batch stays
+  "Waiting to check" until the stale sweep fails it. The check also stages responses on
+  local disk, which isn't shared between instances. Run imports from a local backend pointed
+  at Neon instead: the user puts Neon's **direct** (non-pooled, no `-pooler` in the host)
+  connection string in their local `.env` as `DATABASE_URL`, runs `make dev` + the UI's
+  `npm run dev`, imports at `http://localhost:5173/data/imports`, then puts the local URL
+  back. The direct URL matters: the runner holds a session-level `pg_advisory_lock`, which
+  the transaction-mode pooler doesn't support. Never write the Neon URL to a file yourself.
+- **Profiles don't update when results are edited.** Rankings, percentiles and field means
+  change only after **Recompute stats** (`POST /stats/refresh`). Other pages update
+  straight away.
 
 ## Vercel CLI
 
@@ -205,5 +235,7 @@ curl -s "$U/api/v1/public/tournaments?limit=1"      # real data through the UI r
 ```
 
 Then open the UI in Chrome (for example a `/tournaments/<id>` page) and check that
-`read_console_messages` shows no errors. The first request after idle can take about 10 s
+`read_console_messages` shows no errors. Signed out, `/data` and `/admin` should redirect to
+`/admin/login`, and `curl $A/api/v1/admin/results/attention` should return 401. Only the
+user can check the signed-in pages, because the agent can't enter their password. The first request after idle can take about 10 s
 (function cold start plus Neon waking its compute; up to ~30 s).

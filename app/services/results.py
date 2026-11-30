@@ -31,8 +31,8 @@ from app.models.motion import Motion
 Flag = Literal["no_winner", "no_panel", "no_ballots", "split_tie", "scores_missing"]
 FLAGS: tuple[Flag, ...] = ("no_winner", "no_panel", "no_ballots", "split_tie", "scores_missing")
 
-# A full sheet has positions 1-3 for both sides; a counted ballot with fewer substantive rows
-# than this is "missing scores".
+# A full sheet has positions 1-3 for both sides; a counted prelim ballot with fewer substantive
+# rows than this is "missing scores". Elim ballots only need the winner, so they're never flagged.
 SUBSTANTIVE_ROWS = 6
 
 
@@ -219,19 +219,21 @@ def debate_facts(session: Session, tournament_id: int | None = None) -> dict[int
     ).all()
     ballots = {row[0]: row[1:] for row in ballot_rows}
 
-    # Counted ballots with too few substantive rows, per debate.
+    # Counted prelim ballots with too few substantive rows, per debate.
     short = defaultdict(int)
     for debate_id, rows in session.exec(
         _in_scope(
             select(Ballot.debate_id, func.count(col(SpeakerScore.id)))
             .select_from(Ballot)
+            .join(Debate, col(Debate.id) == col(Ballot.debate_id))
+            .join(Round, col(Round.id) == col(Debate.round_id))
             .join(
                 SpeakerScore,
                 (col(SpeakerScore.ballot_id) == col(Ballot.id))
                 & (col(SpeakerScore.position) != SpeakerPosition.REPLY),
                 isouter=True,
             )
-            .where(col(Ballot.discarded).is_(False))
+            .where(col(Ballot.discarded).is_(False), col(Round.isElimination).is_(False))
             .group_by(Ballot.id, Ballot.debate_id),
             col(Ballot.debate_id),
             tournament_id,
