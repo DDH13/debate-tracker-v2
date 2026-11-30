@@ -49,8 +49,9 @@ class ResultsConflict(Exception):
 
 
 def recompute_debate_winner(session: Session, debate: Debate, *, keep_manual: bool = True) -> None:
-    """The winner is the majority of counted (non-discarded) ballots; a tie or no counted
-    ballot clears it. A debate with no ballots at all keeps a winner set by hand
+    """The winner is the majority of counted (non-discarded) ballots. A tie (a 1-1 split on a
+    two-judge panel) goes to the chair's counted ballot; a tie with no such ballot, or no
+    counted ballot, clears it. A debate with no ballots at all keeps a winner set by hand
     (`keep_manual`); pass False when the last ballot was just deleted, since the winner
     came from it."""
     ballots = session.exec(select(Ballot).where(Ballot.debate_id == debate.id)).all()
@@ -60,6 +61,13 @@ def recompute_debate_winner(session: Session, debate: Debate, *, keep_manual: bo
     prop_votes = sum(1 for b in counted if b.winner == Side.PROP)
     opp_votes = sum(1 for b in counted if b.winner == Side.OPP)
     winner = Side.PROP if prop_votes > opp_votes else Side.OPP if opp_votes > prop_votes else None
+    if winner is None and counted:
+        chair_id = session.exec(
+            select(DebateJudge.judge_id).where(
+                DebateJudge.debate_id == debate.id, col(DebateJudge.is_chair).is_(True)
+            )
+        ).first()
+        winner = next((b.winner for b in counted if b.judge_id == chair_id), None)
     if debate.winner != winner:
         debate.winner = winner
         session.add(debate)
@@ -258,8 +266,8 @@ def debate_facts(session: Session, tournament_id: int | None = None) -> dict[int
             flags.append("no_panel")
         if not counted:
             flags.append("no_ballots")
-        if counted and prop_votes == opp_votes:
-            flags.append("split_tie")
+        if counted and prop_votes == opp_votes and winner is None:
+            flags.append("split_tie")  # a tie the chair's ballot didn't break
         if short.get(debate_id):
             flags.append("scores_missing")
         facts[debate_id] = _Facts(
