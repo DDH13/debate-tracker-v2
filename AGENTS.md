@@ -102,7 +102,7 @@ is covered automatically, and a new public write must be added there deliberatel
   - **Privacy**: `DebaterPublic` / `JudgePublic` carry only id, name fields and institution; email,
     phone, birthdate and gender live on `ParticipantPersonal` and are served only by the
     `DebaterAdmin` / `JudgeAdmin` models (POST / PATCH / merge responses, `JudgeDetail.judge`,
-    `GET /admin/debaters[/{id}]`, `GET /admin/judges[/{id}]`). The duplicate finders and
+    `GET /admin/debaters[/{id}]`, `GET /admin/judges[/{id}]`; both lists take `q`). The duplicate finders and
     merge-info lists moved under `/admin` (`/admin/debaters/duplicates`, `/merge-info`, same for
     judges and `/admin/institutions/merge-info`). `tests/test_privacy.py` walks the OpenAPI
     schema and fails if any non-admin GET response has a property named `email`, `phone`,
@@ -181,6 +181,7 @@ is covered automatically, and a new public write must be added there deliberatel
   `no_ballots` (no counted ballot), `split_tie`, `scores_missing` (a counted ballot with < 6 substantive
   rows). `GET /admin/tournaments/{id}/debates` (rounds + debates + flags) and `GET /admin/results/attention`
   (tournaments with a flagged debate, newest first) share it; both keep a constant query count.
+  `GET /admin/tournaments/{id}/teams` (teams with school, members, debate count) feeds the Teams tab.
   `GET /admin/tournaments/{id}/delete-info` counts what a delete removes, and
   `DELETE /tournaments/{id}` also drops the profiles of debaters / judges left with no history.
   Profiles still go stale after any results write until `POST /stats/refresh`.

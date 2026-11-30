@@ -665,3 +665,55 @@ def debate_sheet(session: Session, debate: Debate) -> DebateSheet:
             SheetPerson(id=j.id, name=_name(j)) for j in tournament_judges if j.id not in panel_ids
         ],
     )
+
+
+# --- Teams tab ---
+
+
+class TeamRow(SQLModel):
+    id: int
+    name: str
+    institution_id: int | None
+    institution_name: str | None
+    members: list[SheetPerson]
+    debates: int
+
+
+def tournament_teams(session: Session, tournament: Tournament) -> list[TeamRow]:
+    """Every team of a tournament with its school, members and debate count, in four queries."""
+    from app.models import Debater, Institution
+
+    teams = session.exec(
+        select(Team, Institution.name)
+        .join(Institution, col(Institution.id) == col(Team.institution_id), isouter=True)
+        .where(Team.tournament_id == tournament.id)
+        .order_by(col(Team.name))
+    ).all()
+    members: dict[int, list[SheetPerson]] = defaultdict(list)
+    for team_id, debater in session.exec(
+        select(TeamMember.team_id, Debater)
+        .join(Debater, col(Debater.id) == col(TeamMember.debater_id))
+        .join(Team, col(Team.id) == col(TeamMember.team_id))
+        .where(Team.tournament_id == tournament.id)
+        .order_by(col(TeamMember.id))
+    ).all():
+        members[team_id].append(SheetPerson(id=debater.id, name=_name(debater)))
+    played: dict[int, int] = defaultdict(int)
+    for debate in session.exec(
+        select(Debate.prop_team_id, Debate.opp_team_id)
+        .join(Round, col(Round.id) == col(Debate.round_id))
+        .where(Round.tournament_id == tournament.id)
+    ).all():
+        for team_id in debate:
+            played[team_id] += 1
+    return [
+        TeamRow(
+            id=team.id,
+            name=team.name,
+            institution_id=team.institution_id,
+            institution_name=institution,
+            members=members.get(team.id, []),
+            debates=played.get(team.id, 0),
+        )
+        for team, institution in teams
+    ]

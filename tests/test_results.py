@@ -213,3 +213,14 @@ def test_admin_judge_list_searches_by_name(client: TestClient) -> None:
     hits = client.get(f"{ADMIN}/judges", params={"q": "amara"}).json()
     assert [j["full_name"] for j in hits] == ["Amara Perera"]
     assert len(client.get(f"{ADMIN}/judges", params={"q": "  "}).json()) == 2
+
+
+def test_tournament_teams_list_members_with_constant_queries(client: TestClient, session: Session) -> None:
+    built = build_tournament(client, teams=4, prelim_rounds=2, elim_rounds=0, slug="teams-cup")
+    rows = client.get(f"{ADMIN}/tournaments/{built['tournament']['id']}/teams").json()
+    assert len(rows) == 4
+    assert all(len(r["members"]) == 3 and r["debates"] == 2 for r in rows)
+    assert client.get(f"{ADMIN}/tournaments/999999/teams").status_code == 404
+    assert_constant_queries(
+        client, session, lambda d: f"{ADMIN}/tournaments/{d['tournament']['id']}/teams", tag="-tm"
+    )

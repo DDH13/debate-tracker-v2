@@ -27,6 +27,12 @@ def tournament_debates(tournament_id: int, session: SessionDep) -> results.Tourn
     return results.tournament_debates(session, get_or_404(session, Tournament, tournament_id))
 
 
+@router.get("/tournaments/{tournament_id}/teams", response_model=list[results.TeamRow])
+def tournament_teams(tournament_id: int, session: SessionDep) -> list[results.TeamRow]:
+    """Teams with school, members and debate count, for the data section's Teams tab."""
+    return results.tournament_teams(session, get_or_404(session, Tournament, tournament_id))
+
+
 @router.get("/tournaments/{tournament_id}/delete-info", response_model=results.DeleteInfo)
 def tournament_delete_info(tournament_id: int, session: SessionDep) -> results.DeleteInfo:
     return results.delete_info(session, get_or_404(session, Tournament, tournament_id))
