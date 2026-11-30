@@ -117,6 +117,7 @@ from app.models.subscription import (
     SubscriptionUpdate,
 )
 from app.models.task import Task, TaskCreate, TaskPublic, TaskUpdate
+from app.models.merge_dismissal import MergeDismissal
 from app.models.tabbycat_import import ImportBatch, ImportJob
 from app.models.team import Team, TeamCreate, TeamPublic, TeamUpdate
 from app.models.team_member import TeamMember, TeamMemberCreate, TeamMemberPublic
@@ -336,6 +337,7 @@ __all__ = [
     "BoardRolePublic",
     "BoardRoleUpdate",
     "ImportBatch",
+    "MergeDismissal",
     "ImportJob",
     "Task",
     "TaskCreate",

@@ -8,7 +8,7 @@ untouched. Services don't raise `HTTPException`; the routers map `MergeError` su
 from collections import defaultdict
 from datetime import date
 
-from sqlmodel import Session, SQLModel, select, update
+from sqlmodel import Session, SQLModel, delete, or_, select, update
 
 from app.models import (
     Ballot,
@@ -33,11 +33,12 @@ from app.models import (
     TournamentRegistration,
     JudgeAffiliation,
     JudgeRecord,
+    MergeDismissal,
     WorkshopSchool,
 )
 from app.services.stats import core
 from app.services.stats import judge as judge_stats
-from app.services.text import name_key
+from app.services.text import person_key
 
 _PERSON_FIELDS = (
     "full_name",
@@ -80,7 +81,20 @@ def _fill_null_fields(target, source, fields: tuple[str, ...]) -> None:
             setattr(target, field, getattr(source, field))
 
 
-def merge_debaters(session: Session, source_id: int, target_id: int) -> Debater:
+def forget_dismissals(session: Session, kind: str, ids: list[int]) -> None:
+    """Drop the "not the same" marks that mention any of `ids` (merged or deleted records).
+    Doesn't commit: it runs inside the caller's transaction."""
+    if ids:
+        session.exec(
+            delete(MergeDismissal).where(
+                MergeDismissal.kind == kind,
+                or_(MergeDismissal.low_id.in_(ids), MergeDismissal.high_id.in_(ids)),
+            )
+        )
+
+
+def _merge_debater_into(session: Session, source_id: int, target_id: int) -> Debater:
+    """Move `source_id` into `target_id` without committing (the caller commits or rolls back)."""
     if source_id == target_id:
         raise MergeInvalid("source_id and target_id must differ")
     source = _load(session, Debater, source_id)
@@ -98,44 +112,60 @@ def merge_debaters(session: Session, source_id: int, target_id: int) -> Debater:
             f"so they spoke as different people in one debate"
         )
 
+    target_team_ids = set(
+        session.exec(select(TeamMember.team_id).where(TeamMember.debater_id == target_id)).all()
+    )
+    session.exec(
+        update(SpeakerScore).where(SpeakerScore.debater_id == source_id).values(debater_id=target_id)
+    )
+    for member in session.exec(select(TeamMember).where(TeamMember.debater_id == source_id)).all():
+        if member.team_id in target_team_ids:
+            session.delete(member)
+        else:
+            member.debater_id = target_id
+            target_team_ids.add(member.team_id)
+            session.add(member)
+
+    target_squad_ids = set(
+        session.exec(select(SquadMember.squad_id).where(SquadMember.debater_id == target_id)).all()
+    )
+    for squad_member in session.exec(select(SquadMember).where(SquadMember.debater_id == source_id)).all():
+        if squad_member.squad_id in target_squad_ids:
+            session.delete(squad_member)
+        else:
+            squad_member.debater_id = target_id
+            target_squad_ids.add(squad_member.squad_id)
+            session.add(squad_member)
+
+    _fill_null_fields(target, source, _PERSON_FIELDS)
+    session.add(target)
+
+    for profile in session.exec(
+        select(DebaterProfile).where(DebaterProfile.debater_id == source_id)
+    ).all():
+        session.delete(profile)
+    session.flush()
+    # Drop stale relationship collections so deleting the source can't cascade onto
+    # rows that were just moved to the target.
+    session.expire(source)
+    session.delete(source)
+    forget_dismissals(session, "debater", [source_id])
+    session.flush()
+    return target
+
+
+def merge_debaters(session: Session, source_id: int, target_id: int) -> Debater:
+    return merge_debaters_many(session, target_id, [source_id])
+
+
+def merge_debaters_many(session: Session, target_id: int, source_ids: list[int]) -> Debater:
+    """Merge every source into the target in one transaction: all or nothing."""
+    unique_sources = list(dict.fromkeys(source_ids))
+    if not unique_sources:
+        raise MergeInvalid("source_ids must not be empty")
     try:
-        target_team_ids = set(
-            session.exec(select(TeamMember.team_id).where(TeamMember.debater_id == target_id)).all()
-        )
-        session.exec(
-            update(SpeakerScore).where(SpeakerScore.debater_id == source_id).values(debater_id=target_id)
-        )
-        for member in session.exec(select(TeamMember).where(TeamMember.debater_id == source_id)).all():
-            if member.team_id in target_team_ids:
-                session.delete(member)
-            else:
-                member.debater_id = target_id
-                target_team_ids.add(member.team_id)
-                session.add(member)
-
-        target_squad_ids = set(
-            session.exec(select(SquadMember.squad_id).where(SquadMember.debater_id == target_id)).all()
-        )
-        for squad_member in session.exec(select(SquadMember).where(SquadMember.debater_id == source_id)).all():
-            if squad_member.squad_id in target_squad_ids:
-                session.delete(squad_member)
-            else:
-                squad_member.debater_id = target_id
-                target_squad_ids.add(squad_member.squad_id)
-                session.add(squad_member)
-
-        _fill_null_fields(target, source, _PERSON_FIELDS)
-        session.add(target)
-
-        for profile in session.exec(
-            select(DebaterProfile).where(DebaterProfile.debater_id == source_id)
-        ).all():
-            session.delete(profile)
-        session.flush()
-        # Drop stale relationship collections so deleting the source can't cascade onto
-        # rows that were just moved to the target.
-        session.expire(source)
-        session.delete(source)
+        for source_id in unique_sources:
+            target = _merge_debater_into(session, source_id, target_id)
         session.commit()
     except Exception:
         session.rollback()
@@ -174,7 +204,8 @@ def _merge_judge_registry(session: Session, source_id: int, target_id: int) -> N
     session.flush()
 
 
-def merge_judges(session: Session, source_id: int, target_id: int) -> Judge:
+def _merge_judge_into(session: Session, source_id: int, target_id: int) -> Judge:
+    """Move `source_id` into `target_id` without committing (the caller commits or rolls back)."""
     if source_id == target_id:
         raise MergeInvalid("source_id and target_id must differ")
     source = _load(session, Judge, source_id)
@@ -192,20 +223,36 @@ def merge_judges(session: Session, source_id: int, target_id: int) -> Judge:
             f"Judges {source_id} and {target_id} both submitted a ballot for the same debate"
         )
 
+    session.exec(update(Ballot).where(Ballot.judge_id == source_id).values(judge_id=target_id))
+    session.exec(
+        update(DebateJudge).where(DebateJudge.judge_id == source_id).values(judge_id=target_id)
+    )
+    session.exec(update(Feedback).where(Feedback.judge_id == source_id).values(judge_id=target_id))
+    _merge_judge_registry(session, source_id, target_id)
+    _fill_null_fields(target, source, _PERSON_FIELDS)
+    session.add(target)
+    for profile in session.exec(select(JudgeProfile).where(JudgeProfile.judge_id == source_id)).all():
+        session.delete(profile)
+    session.flush()
+    session.expire(source)
+    session.delete(source)
+    forget_dismissals(session, "judge", [source_id])
+    session.flush()
+    return target
+
+
+def merge_judges(session: Session, source_id: int, target_id: int) -> Judge:
+    return merge_judges_many(session, target_id, [source_id])
+
+
+def merge_judges_many(session: Session, target_id: int, source_ids: list[int]) -> Judge:
+    """Merge every source into the target in one transaction: all or nothing."""
+    unique_sources = list(dict.fromkeys(source_ids))
+    if not unique_sources:
+        raise MergeInvalid("source_ids must not be empty")
     try:
-        session.exec(update(Ballot).where(Ballot.judge_id == source_id).values(judge_id=target_id))
-        session.exec(
-            update(DebateJudge).where(DebateJudge.judge_id == source_id).values(judge_id=target_id)
-        )
-        session.exec(update(Feedback).where(Feedback.judge_id == source_id).values(judge_id=target_id))
-        _merge_judge_registry(session, source_id, target_id)
-        _fill_null_fields(target, source, _PERSON_FIELDS)
-        session.add(target)
-        for profile in session.exec(select(JudgeProfile).where(JudgeProfile.judge_id == source_id)).all():
-            session.delete(profile)
-        session.flush()
-        session.expire(source)
-        session.delete(source)
+        for source_id in unique_sources:
+            target = _merge_judge_into(session, source_id, target_id)
         session.commit()
     except Exception:
         session.rollback()
@@ -303,6 +350,7 @@ def merge_institutions(session: Session, target_id: int, source_ids: list[int]) 
         for source in sources:
             session.expire(source)
             session.delete(source)
+        forget_dismissals(session, "institution", unique_sources)
         session.commit()
     except Exception:
         session.rollback()
@@ -374,11 +422,11 @@ def _person_sort_key(person) -> tuple[str, int]:
 def find_duplicates(
     session: Session, model: type[Debater] | type[Judge], *, by_birthdate: bool = False
 ) -> list[DuplicateGroup]:
-    """Groups of people sharing a `name_key` (and, with `by_birthdate`, the same non-null
+    """Groups of people sharing a `person_key` (case, spacing and dots in initials ignored; and, with `by_birthdate`, the same non-null
     birthdate). Only groups of two or more are returned."""
     groups: dict[str, list] = defaultdict(list)
     for person in session.exec(select(model).order_by(model.id)).all():
-        key = name_key(core.display_name(person.full_name, person.first_name, person.last_name))
+        key = person_key(core.display_name(person.full_name, person.first_name, person.last_name))
         if not key:
             continue
         if by_birthdate:

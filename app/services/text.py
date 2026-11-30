@@ -4,6 +4,7 @@
 import html
 import re
 import unicodedata
+from typing import Literal
 
 _TAG_RE = re.compile(r"<[^>]*>")
 _WHITESPACE_RE = re.compile(r"\s+")
@@ -96,8 +97,24 @@ def school_tokens(name: str | None) -> list[str]:
     `["british", "colombo"]`, and "S. Thomas' College" is `["st", "thomas"]`. Typos of "school"
     and "college" are dropped too."""
     text = normalize_text(name).lower().replace("'", "")
-    tokens = (_SCHOOL_ALIASES.get(w, w) for w in _SCHOOL_SPLIT_RE.split(text) if w)
+    tokens = (_SCHOOL_ALIASES.get(w, w) for w in _join_initials([w for w in _SCHOOL_SPLIT_RE.split(text) if w]))
     return [t for t in tokens if t not in _SCHOOL_GENERIC and not _misspelt_generic(t)]
+
+
+def _join_initials(words: list[str]) -> list[str]:
+    """Join runs of two or more single letters ("d", "s" -> "ds") so "D.S." equals "DS"."""
+    out: list[str] = []
+    run = ""
+    for word in words + [""]:
+        if len(word) == 1:
+            run += word
+            continue
+        if run:
+            out.append(run)
+            run = ""
+        if word:
+            out.append(word)
+    return out
 
 
 def _misspelt_generic(word: str) -> bool:
@@ -149,3 +166,65 @@ def jaro_winkler(a: str, b: str) -> float:
             break
         prefix += 1
     return jaro + prefix * 0.1 * (1 - jaro)
+
+
+# Two words are a spelling variant of each other at this Jaro-Winkler score, provided they start
+# with the same letter (so "nalanda" is never "ananda") and are at least 4 letters long.
+_WORD_VARIANT_SCORE = 0.92
+
+
+def same_word(a: str, b: str) -> bool:
+    """Equal, or a spelling variant ("visakha" / "vishaka", "senaratne" / "senarathne")."""
+    if a == b:
+        return True
+    return min(len(a), len(b)) >= 4 and a[0] == b[0] and jaro_winkler(a, b) >= _WORD_VARIANT_SCORE
+
+
+def person_key(name: str | None) -> str:
+    """`name_key` with whitespace and dots both treated as separators, so "S.M.Yuthmi Vinethya"
+    and "S. M. Yuthmi Vinethya" share a key. Hyphens and apostrophes are untouched."""
+    return " ".join(t for t in re.split(r"[\s.]+", name_key(name)) if t)
+
+
+NameRelation = Literal["spelling", "middle", "reordered", "initials"]
+
+
+def name_relation(a: str | None, b: str | None) -> NameRelation | None:
+    """How two different person names may refer to one person, or None (equal keys or unrelated):
+
+    - `spelling`: same words, exactly one of them spelt differently ("Rachel Schokman" /
+      "Rachel Shockman"). Two differing words ("Sethula Senhas" / "Sethuja Sehas") is not enough.
+    - `reordered`: the same words in another order ("Jathuran Selvendra" / "Selvendra Jathuran").
+    - `middle`: same first and last word (up to one spelling variant), one side has extra middle
+      words ("Vihanga Lokuliyana" / "Vihanga Senith Lokuliyana").
+    - `initials`: same surname, and given names equal or an initial of the other's
+      ("B.S.Jayawardhana" / "Binadee S. Jayawardhana").
+
+    A one-word name relates to nothing ("Sanithma" / "Sithma"): too little to go on.
+    """
+    left, right = person_key(a).split(), person_key(b).split()
+    if len(left) < 2 or len(right) < 2 or left == right:
+        return None
+    if sorted(left) == sorted(right):
+        return "reordered"
+    if len(left) == len(right):
+        differing = [(x, y) for x, y in zip(left, right) if x != y]
+        if len(differing) == 1 and same_word(*differing[0]):
+            return "spelling"
+        if left[-1] == right[-1]:
+            expanded = 0
+            for x, y in differing:
+                short, long_ = sorted((x, y), key=len)
+                if len(short) == 1 and long_.startswith(short):
+                    expanded += 1
+                else:
+                    return None
+            if expanded:
+                return "initials"
+        return None
+    short, long_ = sorted((left, right), key=len)
+    if len(short) >= 2:
+        ends = [(short[0], long_[0]), (short[-1], long_[-1])]
+        if all(same_word(x, y) for x, y in ends) and sum(x != y for x, y in ends) <= 1:
+            return "middle"
+    return None

@@ -7,7 +7,9 @@ from app.services.text import (
     institution_key,
     jaro_winkler,
     name_key,
+    name_relation,
     normalize_text,
+    person_key,
     school_tokens,
     split_name,
     tidy_case,
@@ -179,3 +181,40 @@ def test_school_tokens(name: str, tokens: list[str]) -> None:
 def test_school_relation(a: str, b: str, relation: str) -> None:
     assert school_relation(a, b) == relation
     assert school_relation(b, a) == relation
+
+
+# --- person_key / name_relation ---
+
+
+def test_person_key_ignores_dots_and_spacing_of_initials() -> None:
+    assert person_key("S.M.Yuthmi Vinethya") == person_key("S. M. Yuthmi Vinethya") == "s m yuthmi vinethya"
+    assert person_key("M.Sainath") == person_key("M. Sainath")
+    assert person_key("Anne-Marie O'Neil") == "anne-marie o'neil"
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "relation"),
+    [
+        ("Rachel Schokman", "Rachel Shockman", "spelling"),
+        ("Gavin Senaratne", "Gavin Senarathne", "spelling"),
+        ("Vihanga Lokuliyana", "Vihanga Senith Lokuliyana", "middle"),
+        ("Jathuran Selvendra", "Selvendra Jathuran", "reordered"),
+        ("B.S.Jayawardhana", "Binadee S. Jayawardhana", "initials"),
+        ("S.M.Yuthmi Vinethya", "S. M. Yuthmi Vinethya", None),  # equal keys: not a "relation"
+        ("Sethula Senhas", "Sethuja Sehas", None),  # two words differ
+        ("Sanithma", "Sithma", None),  # one-word names never relate
+        ("Akindu", "Akindu Athauda", None),
+        ("Nalanda Perera", "Ananda Perera", None),
+        ("Kamal Perera", "Nimal Perera", None),
+    ],
+)
+def test_name_relation(a: str, b: str, relation: str | None) -> None:
+    assert name_relation(a, b) == relation
+    assert name_relation(b, a) == relation
+
+
+def test_school_tokens_join_initials() -> None:
+    assert school_tokens("D.S. Senanayake College") == school_tokens("DS Senanayake College") == ["ds", "senanayake"]
+    assert school_relation("D.S. Senanayake College", "DS Senanayake College") == "same"
+    assert school_relation("Nalanda College", "Ananda College") == "different"
+    assert school_relation("Gateway College Negombo", "Gateway College Dehiwala") == "different"
