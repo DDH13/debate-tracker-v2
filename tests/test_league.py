@@ -415,13 +415,28 @@ def test_debater_league_points(client: TestClient, session: Session) -> None:
         }
     ]
     assert page["league"][0]["tournament"]["id"] == tournament.id
+    # Their 8 of the school's 14: 8 knockout + 6 for hosting a 36-team tournament.
+    assert page["league_seasons"] == [
+        {
+            "season": 2026,
+            "institution": page["league"][0]["institution"],
+            "points": 8,
+            "school_total": 14,
+            "school_knockout": 8,
+            "school_hosting": 6,
+            "school_adjustments": 0,
+            "school_rank": 1,
+            "schools": 2,
+            "playoff_spots": 4,
+        }
+    ]
     by_tournament = {r["tournament"]["id"]: r["league_points"] for r in page["tournaments"]}
     assert by_tournament == {tournament.id: 8, other.id: None}  # the friendly isn't a league tournament
     assert _debater_page(client, partner)["league"][0]["points"] == 8
 
     # The school's other team scored nothing for it.
     reserve = _debater_page(client, second_team)
-    assert reserve["league"] == []
+    assert reserve["league"] == [] and reserve["league_seasons"] == []
     assert reserve["tournaments"][0]["league_points"] == 0
 
     # The adjustment stays with the school.
