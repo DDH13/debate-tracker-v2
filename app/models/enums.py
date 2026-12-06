@@ -173,3 +173,15 @@ class AffiliationRole(str, Enum):
     COACH = "coach"
     TEACHER = "teacher"
     OTHER = "other"
+
+
+class LeagueFinish(str, Enum):
+    """How far a school's best team went, for league points. Octo includes partial octos and
+    double octo partial double octos."""
+
+    CHAMPION = "champion"
+    FINALIST = "finalist"
+    SEMI = "semi"
+    QUARTER = "quarter"
+    OCTO = "octo"
+    DOUBLE_OCTO = "double_octo"

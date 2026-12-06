@@ -29,6 +29,10 @@ from app.models import (
     Judge,
     JudgeCreate,
     JudgeProfile,
+    LeagueAdjustment,
+    LeagueHost,
+    LeagueResult,
+    LeagueTournament,
     Round,
     SchoolAchievement,
     SpeakerScore,
@@ -38,6 +42,7 @@ from app.models import (
     TournamentRegistration,
     Transaction,
 )
+from app.services.league import better
 from app.services.merge import MergeConflict, MergeInvalid, MergeNotFound
 from app.services.text import split_name
 
@@ -358,12 +363,81 @@ def _institution_counts(session: Session, institution_id: int) -> dict[int, dict
         .where(TournamentRegistration.institution_id == institution_id)
         .group_by(TournamentRegistration.tournament_id),
     )
-    return _merge_counts(teams=teams, registrations=registrations)
+    league: dict[int, int] = defaultdict(int)
+    for model in (LeagueHost, LeagueResult):
+        for tid, n in session.exec(
+            select(LeagueTournament.tournament_id, func.count(model.id))
+            .join(LeagueTournament, LeagueTournament.id == model.league_tournament_id)
+            .where(model.institution_id == institution_id, col(LeagueTournament.tournament_id).is_not(None))
+            .group_by(LeagueTournament.tournament_id)
+        ).all():
+            league[tid] += n
+    return _merge_counts(teams=teams, registrations=registrations, **{"league records": dict(league)})
 
 
 def split_info_institution(session: Session, institution_id: int) -> list[SplitTournament]:
     _load(session, Institution, institution_id)
-    return _tournament_rows(session, _institution_counts(session, institution_id), ("teams", "registrations"))
+    return _tournament_rows(
+        session, _institution_counts(session, institution_id), ("teams", "registrations", "league records")
+    )
+
+
+def _move_league_rows(session: Session, source_id: int, target_id: int, chosen: set[int]) -> int:
+    """Hosting, manual results and adjustments at the league entries of the chosen
+    tournaments. A host row the target already has is dropped; of two manual results the
+    better finish stays."""
+    lt_ids = list(
+        session.exec(select(LeagueTournament.id).where(col(LeagueTournament.tournament_id).in_(chosen))).all()
+    )
+    if not lt_ids:
+        return 0
+    moved = 0
+    target_hosts = set(
+        session.exec(
+            select(LeagueHost.league_tournament_id).where(
+                LeagueHost.institution_id == target_id, col(LeagueHost.league_tournament_id).in_(lt_ids)
+            )
+        ).all()
+    )
+    for row in session.exec(
+        select(LeagueHost).where(LeagueHost.institution_id == source_id, col(LeagueHost.league_tournament_id).in_(lt_ids))
+    ).all():
+        moved += 1
+        if row.league_tournament_id in target_hosts:
+            session.delete(row)
+        else:
+            row.institution_id = target_id
+            session.add(row)
+    target_results = {
+        r.league_tournament_id: r
+        for r in session.exec(
+            select(LeagueResult).where(
+                LeagueResult.institution_id == target_id, col(LeagueResult.league_tournament_id).in_(lt_ids)
+            )
+        ).all()
+    }
+    for row in session.exec(
+        select(LeagueResult).where(
+            LeagueResult.institution_id == source_id, col(LeagueResult.league_tournament_id).in_(lt_ids)
+        )
+    ).all():
+        moved += 1
+        keep = target_results.get(row.league_tournament_id)
+        if keep is None:
+            row.institution_id = target_id
+            session.add(row)
+            continue
+        if better(row.finish, keep.finish) != keep.finish:
+            keep.finish, keep.team_name, keep.note = row.finish, row.team_name, row.note
+            session.add(keep)
+        session.delete(row)
+    moved += session.exec(
+        update(LeagueAdjustment)
+        .where(LeagueAdjustment.institution_id == source_id, col(LeagueAdjustment.league_tournament_id).in_(lt_ids))
+        .values(institution_id=target_id)
+    ).rowcount
+    session.flush()
+    return moved
 
 
 def _people_moving_school(
@@ -440,6 +514,7 @@ def split_institution(session: Session, institution_id: int, request: Institutio
             row.institution_id = target.id
             session.add(row)
         moved = {"tournaments": len(chosen), "teams": len(teams), "registrations": len(registrations)}
+        moved["league records"] = _move_league_rows(session, institution_id, target.id, chosen)
         for model, key in ((Transaction, "transactions"), (Feedback, "feedback"), (SchoolAchievement, "achievements")):
             moved[key] = session.exec(
                 update(model)

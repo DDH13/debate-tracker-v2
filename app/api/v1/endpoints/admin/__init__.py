@@ -7,6 +7,7 @@ from app.api.v1.endpoints.admin import (
     finance,
     imports,
     judges,
+    league,
     merge,
     outreach,
     people,
@@ -40,3 +41,4 @@ router.include_router(debaters.router)
 router.include_router(imports.router)
 router.include_router(merge.router)
 router.include_router(results.router)
+router.include_router(league.router)

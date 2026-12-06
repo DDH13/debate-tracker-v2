@@ -5,6 +5,7 @@ from app.api.v1.endpoints.public_site import (
     debates,
     institutions,
     judges,
+    league,
     overview,
     search,
     tournaments,
@@ -22,3 +23,4 @@ router.include_router(judges.router)
 router.include_router(institutions.router)
 router.include_router(search.router)
 router.include_router(overview.router)
+router.include_router(league.router)

@@ -12,6 +12,9 @@ from app.models import (
     InstitutionUpdate,
     Judge,
     JudgeAffiliation,
+    LeagueAdjustment,
+    LeagueHost,
+    LeagueResult,
     Membership,
     SchoolAchievement,
     SchoolContact,
@@ -116,6 +119,9 @@ def delete_institution(institution_id: int, session: SessionDep) -> None:
         "workshop attendance(s)": WorkshopSchool,
         "tournament registration(s)": TournamentRegistration,
         "judge affiliation(s)": JudgeAffiliation,
+        "league hosting(s)": LeagueHost,
+        "league result(s)": LeagueResult,
+        "league adjustment(s)": LeagueAdjustment,
     }
     counts = {
         label: session.exec(
