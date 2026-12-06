@@ -74,3 +74,22 @@ def test_judge_page_has_no_personal_fields(client: TestClient) -> None:
 
 def test_judge_page_query_count_is_constant(client: TestClient, session: Session) -> None:
     assert_constant_queries(client, session, lambda d: f"{API}/public/judges/{d['judges'][0]['id']}")
+
+
+def test_judged_debates_page_in_order(client: TestClient) -> None:
+    from tests.helpers import build_tournament
+
+    data = build_tournament(client, teams=4, prelim_rounds=3, elim_rounds=1, slug="paged-cup")
+    jid = data["judges"][0]["id"]
+    full = client.get(f"/api/v1/public/judges/{jid}/debates?limit=100").json()
+    assert full["total"] == len(full["items"]) > 2
+    page = client.get(f"/api/v1/public/judges/{jid}").json()
+    assert page["debates_total"] == full["total"]
+    assert page["debates"] == full["items"][:25]
+    walked = []
+    for offset in range(0, full["total"], 2):
+        chunk = client.get(f"/api/v1/public/judges/{jid}/debates?offset={offset}&limit=2").json()
+        assert chunk["total"] == full["total"] and chunk["offset"] == offset
+        walked += chunk["items"]
+    assert walked == full["items"]
+    assert client.get("/api/v1/public/judges/999999/debates").status_code == 404

@@ -251,4 +251,4 @@ def _build(session: Session, tournament_id: int) -> TournamentSnapshot | None:
 
 
 def tournament_snapshot(session: Session, tournament_id: int) -> TournamentSnapshot | None:
-    return cache.cached(("tournament", tournament_id), lambda: _build(session, tournament_id))
+    return cache.persisted(session, ("tournament", tournament_id), lambda: _build(session, tournament_id))

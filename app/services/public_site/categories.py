@@ -197,7 +197,7 @@ def _load(session: Session) -> CategoryData:
 
 
 def category_data(session: Session) -> CategoryData:
-    return cache.cached("categories", lambda: _load(session))
+    return cache.persisted(session, "categories", lambda: _load(session))
 
 
 def judge_categories(data: CategoryData, judge_id: int) -> JudgeCategories | None:

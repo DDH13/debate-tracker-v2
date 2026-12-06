@@ -110,14 +110,31 @@ class PublicJudge(SQLModel):
     positions: list[JudgePositionCell]
     decisions: DecisionSplit
     tournaments: list[JudgeTournamentRow]
+    # The newest `DEBATES_PAGE` judged debates; the rest page in from
+    # `GET /public/judges/{id}/debates` (`judged_debates_page`).
     debates: list[JudgedDebate]
+    debates_total: int
+
+
+class JudgedDebatePage(SQLModel):
+    total: int
+    offset: int
+    limit: int
+    items: list[JudgedDebate]
+
+
+# The profile shows this many judged debates at first; most of the payload was the rest.
+DEBATES_PAGE = 25
 
 
 def _mean(values: list[float]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
-def build_public_judge(session: Session, judge: Judge) -> PublicJudge:
+def build_public_judge(
+    session: Session, judge: Judge, *, offset: int = 0, limit: int = DEBATES_PAGE
+) -> PublicJudge:
+    """The whole profile, with judged debates `offset`..`offset + limit` (newest first)."""
     jid = judge.id
     means = field.field_means(session)
     profile = session.exec(select(JudgeProfile).where(JudgeProfile.judge_id == jid)).first()
@@ -193,22 +210,25 @@ def build_public_judge(session: Session, judge: Judge) -> PublicJudge:
     trainee = sum(1 for l, _d, _r in links if l.is_trainee)
     panellist = len(links) - chaired - trainee
 
-    # Rows.
-    debate_rows = {row.id: row for row in debate_service.debate_rows(session, debate_ids)}
-    link_by_debate = {l.debate_id: l for l, _d, _r in links}
-    my_ballot_by_debate = {b.debate_id: b for b, _w, _r in my_ballots}
-    judged_debates = []
+    # Rows: ordered newest first from the rounds and tournaments already in hand, so only the
+    # requested page needs full debate rows.
+    refs = tournament_refs(session, {r.tournament_id for r in debate_round.values()})
     ordered = sorted(
         debate_ids,
         key=lambda d: (
-            debate_rows[d].tournament.date or date.min,
-            debate_rows[d].tournament.id,
-            debate_rows[d].round.seq,
+            refs[debate_round[d].tournament_id].date or date.min,
+            debate_round[d].tournament_id,
+            debate_round[d].seq,
             d,
         ),
         reverse=True,
     )
-    for debate_id in ordered:
+    page = ordered[offset : offset + limit]
+    debate_rows = {row.id: row for row in debate_service.debate_rows(session, page)}
+    link_by_debate = {l.debate_id: l for l, _d, _r in links}
+    my_ballot_by_debate = {b.debate_id: b for b, _w, _r in my_ballots}
+    judged_debates = []
+    for debate_id in page:
         link = link_by_debate.get(debate_id)
         mine = my_ballot_by_debate.get(debate_id)
         winner = winner_of.get(debate_id)
@@ -255,7 +275,6 @@ def build_public_judge(session: Session, judge: Judge) -> PublicJudge:
         entry["ballots"] += 1
         if w is not None and b.winner != w:
             entry["dissents"] += 1
-    refs = tournament_refs(session, by_tournament)
     tournaments = sorted(
         (
             JudgeTournamentRow(
@@ -327,4 +346,12 @@ def build_public_judge(session: Session, judge: Judge) -> PublicJudge:
         ),
         tournaments=tournaments,
         debates=judged_debates,
+        debates_total=len(debate_ids),
     )
+
+
+def judged_debates_page(session: Session, judge: Judge, offset: int, limit: int) -> JudgedDebatePage:
+    """A later page of the profile's judged debates. It rebuilds the profile around the page
+    (the panel and dissent figures need the judge's whole history anyway); the edge caches it."""
+    built = build_public_judge(session, judge, offset=offset, limit=limit)
+    return JudgedDebatePage(total=built.debates_total, offset=offset, limit=limit, items=built.debates)

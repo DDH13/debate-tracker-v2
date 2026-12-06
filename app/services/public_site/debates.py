@@ -24,6 +24,7 @@ from app.services.public_site import scores
 from app.services.public_site.loaders import (
     debater_refs,
     judge_refs,
+    person_name,
     round_ref,
     team_refs,
     tournament_ref,
@@ -119,14 +120,13 @@ def _rows(session: Session, ids: list[int]) -> list[DebateRow]:
     margins = scores.debate_margins(session, debate_ids=ids)
     votes = scores.debate_votes(session, debate_ids=ids)
     chairs = {
-        debate_id: judge_id
-        for debate_id, judge_id in session.exec(
-            select(DebateJudge.debate_id, DebateJudge.judge_id).where(
-                DebateJudge.debate_id.in_(ids), DebateJudge.is_chair == True  # noqa: E712
-            )
+        debate_id: PersonRef(id=judge.id, name=person_name(judge, "Judge"))
+        for debate_id, judge in session.exec(
+            select(DebateJudge.debate_id, Judge)
+            .join(Judge, DebateJudge.judge_id == Judge.id)
+            .where(DebateJudge.debate_id.in_(ids), DebateJudge.is_chair == True)  # noqa: E712
         ).all()
     }
-    judges = judge_refs(session, chairs.values())
     rows = []
     for debate_id in ids:
         debate, round_, tournament, motion = by_id[debate_id]
@@ -142,7 +142,7 @@ def _rows(session: Session, ids: list[int]) -> list[DebateRow]:
                 votes=DebateVotes(prop=prop_votes, opp=opp_votes),
                 margin=margins.get(debate_id),
                 motion=motion,
-                chair=judges.get(chairs.get(debate_id)),
+                chair=chairs.get(debate_id),
             )
         )
     return rows

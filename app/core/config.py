@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     # before revalidating it in the background. Env PUBLIC_CDN_MAX_AGE_SECONDS; 0 leaves edge
     # caching to the browser-facing Cache-Control alone (60 s).
     public_cdn_max_age_seconds: int = 600
+    # Rows of `public_snapshot` (the persisted copy of the cache above) older than this are
+    # rebuilt. Writes through the API and finished imports delete them sooner; this bounds a
+    # write that bypassed both (a script against the database). 0 disables persistence.
+    public_snapshot_ttl_seconds: int = 3600
     # Login brake (app/services/login_throttle.py): this many failures per email or per client
     # IP within the window lock further attempts out (429) until the oldest ages out. 0 disables.
     login_max_failures: int = 10

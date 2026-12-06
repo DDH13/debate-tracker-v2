@@ -120,12 +120,21 @@ is covered automatically, and a new public write must be added there deliberatel
     Institution win/loss excludes intra-school debates; speeches are credited to the school of
     the team represented that day. `SchoolParticipation` is shown on school pages but never its
     `notes`; `SchoolAchievement` stays private.
-  - **Cache**: `cache.cached(key, build)` is an in-process TTL cache
-    (`settings.public_cache_ttl_seconds`, default 120, 0 disables) holding only snapshots and
-    field data as plain values. Middleware in `app/main.py` clears it after any successful
-    non-GET request and adds `Cache-Control: public, max-age=60, stale-while-revalidate=300` to
-    `/api/v1/public` GETs. Each gunicorn worker has its own cache, so the TTL bounds staleness.
-    `conftest.py` sets the TTL to 0.
+  - **Cache** (`cache.py`): `cache.cached(key, build)` is an in-process TTL cache
+    (`settings.public_cache_ttl_seconds`, default 120, 0 disables). The expensive shared values
+    (field means, category data, institution aggregates, tournament snapshots, the overview) use
+    `cache.persisted(session, key, build)`, which puts a `public_snapshot` row behind it so
+    serverless instances share one build. Rows are JSON (`cache.encode`/`decode` only construct
+    dataclasses, pydantic models and enums under `app.`, never pickle), expire after
+    `public_snapshot_ttl_seconds` (3600), and the table creates itself on first use (production
+    runs with `INIT_DB_ON_STARTUP` off). `cache.invalidate(bind)` empties both layers: the
+    middleware in `app/main.py` calls it after any successful non-GET outside `/api/v1/auth/`,
+    and the import runner after an import lands and after its stats refresh. The middleware
+    also adds `Cache-Control: public, max-age=60, stale-while-revalidate=300` and
+    `Vercel-CDN-Cache-Control` (`public_cdn_max_age_seconds`, 600) to `/api/v1/public` GETs.
+    `conftest.py` sets both TTLs to 0; `test_public_snapshots.py` turns persistence on.
+  - **Judge page** sends the newest 25 judged debates plus `debates_total`; later pages come from
+    `GET /public/judges/{id}/debates?offset=&limit=`.
   - **Categories**: a debater's `categories` block (`DebaterCategories`, built in `debater.py` from the
     speech rows the page already loads, no extra queries) holds prelim-only averages vs the field,
     `by_tournament`, `by_position` (1-3, with the field mean for that position), `by_result` (won / lost and
