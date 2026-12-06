@@ -444,9 +444,25 @@ class DebaterLeagueEntry(SQLModel):
     points: float
 
 
+class DebaterLeagueSeason(SQLModel):
+    """A debater's knockout points for one school in one season, against that school's total."""
+
+    season: int
+    institution: InstitutionRef
+    points: float  # credited to the debater
+    school_total: float  # the school's league total: knockout + hosting + adjustments
+    school_knockout: float
+    school_hosting: float
+    school_adjustments: float
+    school_rank: int
+    schools: int  # schools on the table
+    playoff_spots: int
+
+
 @dataclass
 class DebaterLeague:
     entries: list[DebaterLeagueEntry]  # newest season first, then table order
+    seasons: list[DebaterLeagueSeason]  # newest first, then most points
     # Imported tournament id -> the debater's knockout points there (0 when their team was not
     # the one that scored for the school), for every league tournament they took part in.
     points_by_tournament: dict[int, float]
@@ -458,7 +474,7 @@ def debater_league(session: Session, team_ids: set[int]) -> DebaterLeague:
     Read from the cached table, so it always agrees with `/league`. Hosting points and
     adjustments belong to the school, and a finish the board entered has no roster: neither is
     credited to anyone."""
-    result = DebaterLeague(entries=[], points_by_tournament={})
+    result = DebaterLeague(entries=[], seasons=[], points_by_tournament={})
     if not team_ids:
         return result
     linked = session.exec(
@@ -472,7 +488,9 @@ def debater_league(session: Session, team_ids: set[int]) -> DebaterLeague:
     for season in sorted({s for s, _t in linked}, reverse=True):
         table = league(session, season)
         found: list[tuple[int, DebaterLeagueEntry]] = []
+        season_rows: list[DebaterLeagueSeason] = []
         for row in table.rows:
+            credited = 0.0
             for cell in row.cells:
                 if cell.team_id is None or cell.team_id not in team_ids or cell.finish is None:
                     continue
@@ -488,8 +506,25 @@ def debater_league(session: Session, team_ids: set[int]) -> DebaterLeague:
                     points=points,
                 )
                 found.append((cell.column, entry))
+                credited += points
                 if column.tournament is not None:
                     result.points_by_tournament[column.tournament.id] = points
+            if credited:
+                season_rows.append(
+                    DebaterLeagueSeason(
+                        season=season,
+                        institution=row.institution,
+                        points=_round(credited),
+                        school_total=row.total,
+                        school_knockout=row.knockout,
+                        school_hosting=row.hosting,
+                        school_adjustments=row.adjustments,
+                        school_rank=row.rank,
+                        schools=len(table.rows),
+                        playoff_spots=table.playoff_spots,
+                    )
+                )
+        result.seasons += sorted(season_rows, key=lambda r: -r.points)
         result.entries += [entry for _column, entry in sorted(found, key=lambda f: f[0])]
     return result
 

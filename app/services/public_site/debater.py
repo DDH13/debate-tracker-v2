@@ -24,7 +24,7 @@ from app.models import (
     Team,
     TeamMember,
 )
-from app.services.league import DebaterLeagueEntry, debater_league
+from app.services.league import DebaterLeagueEntry, DebaterLeagueSeason, debater_league
 from app.services.public_site import field, scores
 from app.services.public_site.categories import CATEGORIES, SCALES, Category
 from app.services.public_site.loaders import (
@@ -201,6 +201,7 @@ class PublicDebater(SQLModel):
     speeches: list[SpeechRow]
     partners: list[PartnerRow]
     league: list[DebaterLeagueEntry] = []  # newest season first
+    league_seasons: list[DebaterLeagueSeason] = []  # their share of each school's season total
 
 
 def _mean(values: list[float]) -> float | None:
@@ -435,6 +436,7 @@ def build_public_debater(session: Session, debater: Debater) -> PublicDebater:
             key=lambda r: (-r.tournaments, r.debater.name),
         ),
         league=league_share.entries,
+        league_seasons=league_share.seasons,
     )
 
 
