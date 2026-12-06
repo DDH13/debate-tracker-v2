@@ -24,6 +24,7 @@ from app.models import (
     Team,
     TeamMember,
 )
+from app.services.league import DebaterLeagueEntry, debater_league
 from app.services.public_site import field, scores
 from app.services.public_site.categories import CATEGORIES, SCALES, Category
 from app.services.public_site.loaders import (
@@ -82,6 +83,9 @@ class DebaterTournamentRow(SQLModel):
     elim: WinLoss
     finish: str | None
     bracket: str | None
+    # Schools League knockout points this debater's team won for its school: None when the
+    # tournament isn't a league tournament, 0 when another team scored for the school.
+    league_points: float | None = None
 
 
 class PositionCell(SQLModel):
@@ -196,6 +200,7 @@ class PublicDebater(SQLModel):
     positions: list[PositionCell]
     speeches: list[SpeechRow]
     partners: list[PartnerRow]
+    league: list[DebaterLeagueEntry] = []  # newest season first
 
 
 def _mean(values: list[float]) -> float | None:
@@ -362,6 +367,7 @@ def build_public_debater(session: Session, debater: Debater) -> PublicDebater:
             if other != did:
                 partner_ids[other].add(team.tournament_id)
     people = debater_refs(session, partner_ids)
+    league_share = debater_league(session, my_team_ids)
     for team in team_rows:
         snap = snapshots.get(team.tournament_id)
         if snap is None:
@@ -386,6 +392,7 @@ def build_public_debater(session: Session, debater: Debater) -> PublicDebater:
                 elim=win_loss(*wl["elim"]),
                 finish=finish.finish if finish else None,
                 bracket=finish.bracket_label if finish else None,
+                league_points=league_share.points_by_tournament.get(team.tournament_id),
             )
         )
     tournaments_rows.sort(key=lambda r: (r.tournament.date or date.min, r.tournament.id), reverse=True)
@@ -427,6 +434,7 @@ def build_public_debater(session: Session, debater: Debater) -> PublicDebater:
             (PartnerRow(debater=people[p], tournaments=len(t)) for p, t in partner_ids.items() if p in people),
             key=lambda r: (-r.tournaments, r.debater.name),
         ),
+        league=league_share.entries,
     )
 
 

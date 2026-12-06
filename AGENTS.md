@@ -167,7 +167,11 @@ is covered automatically, and a new public write must be added there deliberatel
   - **Hosting points** go by the board-entered `team_count` (24-29 / 30-35 / 36+ = 2 / 4 / 6),
     split equally between hosts.
   - **Ranking** is competition ranking on the total. The table is cached with `cache.persisted`
-    under `("league", season)`.
+    under `("league", season, 2)` (bump the version when `League` changes shape).
+  - **Debater credit** (`debater_league`, on the debater page as `league` + per-row
+    `league_points`): every member of the school's scoring team gets that team's knockout points,
+    read from the cached table via `LeagueCell.team_id`. Hosting, adjustments and board-entered
+    finishes (no roster; `team_id` is None) are credited to nobody.
   - **FK upkeep.** League rows are in `merge_institutions` (one host row kept, the better manual
     finish kept), the institution delete guard, and `split_institution` (rows of league
     tournaments linked to the split tournaments).

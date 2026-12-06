@@ -135,6 +135,8 @@ class LeagueCell(SQLModel):
     points: float
     finish: LeagueFinish | None = None
     team_name: str | None = None
+    # The imported team behind a computed finish; None for a finish the board entered.
+    team_id: int | None = None
     manual: bool = False  # the finish was entered by the board, not computed from the tab
     hosting: float = 0
     adjustments: list[LeagueAdjustmentNote] = []
@@ -285,6 +287,7 @@ def hosts_by_tournament(session: Session, ids: list[int]) -> dict[int, list[int]
 class _Cell:
     finish: LeagueFinish | None = None
     team_name: str | None = None
+    team_id: int | None = None
     manual: bool = False
     hosting: float = 0
     adjustments: list[LeagueAdjustmentNote] | None = None
@@ -343,11 +346,12 @@ def build_league(session: Session, season: int | None) -> League:
         if lt.tournament_id is not None:
             for institution_id, best in computed.best.get(lt.tournament_id, {}).items():
                 cell = cells[(institution_id, index)]
-                cell.finish, cell.team_name = best.finish, best.team_name
+                cell.finish, cell.team_name, cell.team_id = best.finish, best.team_name, best.team_id
 
     for result in manual:
         cell = cells[(result.institution_id, column_of[result.league_tournament_id])]
         cell.finish, cell.team_name, cell.manual = result.finish, result.team_name, True
+        cell.team_id = None  # the board's result names a team only as text
 
     other: int | None = None
     for adj in adjustments:
@@ -396,6 +400,7 @@ def build_league(session: Session, season: int | None) -> League:
                         points=_round(c.knockout + c.hosting + c.adjustment_total),
                         finish=c.finish,
                         team_name=c.team_name,
+                        team_id=c.team_id,
                         manual=c.manual,
                         hosting=_round(c.hosting),
                         adjustments=c.adjustments or [],
@@ -420,7 +425,73 @@ def build_league(session: Session, season: int | None) -> League:
 
 
 def league(session: Session, season: int | None) -> League:
-    return cache.persisted(session, ("league", season or ""), lambda: build_league(session, season))
+    # The trailing version retires rows cached before `LeagueCell.team_id` existed.
+    return cache.persisted(session, ("league", season or "", 2), lambda: build_league(session, season))
+
+
+# --- a debater's share --------------------------------------------------------------------
+
+
+class DebaterLeagueEntry(SQLModel):
+    """Knockout points a debater's team won for its school at one league tournament."""
+
+    season: int
+    label: str
+    tournament: TournamentRef | None = None
+    institution: InstitutionRef
+    team_name: str | None = None
+    finish: LeagueFinish
+    points: float
+
+
+@dataclass
+class DebaterLeague:
+    entries: list[DebaterLeagueEntry]  # newest season first, then table order
+    # Imported tournament id -> the debater's knockout points there (0 when their team was not
+    # the one that scored for the school), for every league tournament they took part in.
+    points_by_tournament: dict[int, float]
+
+
+def debater_league(session: Session, team_ids: set[int]) -> DebaterLeague:
+    """Credit every member of a school's scoring team with that team's knockout points.
+
+    Read from the cached table, so it always agrees with `/league`. Hosting points and
+    adjustments belong to the school, and a finish the board entered has no roster: neither is
+    credited to anyone."""
+    result = DebaterLeague(entries=[], points_by_tournament={})
+    if not team_ids:
+        return result
+    linked = session.exec(
+        select(LeagueTournament.season, LeagueTournament.tournament_id)
+        .join(Team, Team.tournament_id == LeagueTournament.tournament_id)
+        .where(Team.id.in_(team_ids))
+        .distinct()
+    ).all()
+    for _season, tournament_id in linked:
+        result.points_by_tournament[tournament_id] = 0
+    for season in sorted({s for s, _t in linked}, reverse=True):
+        table = league(session, season)
+        found: list[tuple[int, DebaterLeagueEntry]] = []
+        for row in table.rows:
+            for cell in row.cells:
+                if cell.team_id is None or cell.team_id not in team_ids or cell.finish is None:
+                    continue
+                column = table.tournaments[cell.column]
+                points = KNOCKOUT_POINTS[cell.finish]
+                entry = DebaterLeagueEntry(
+                    season=season,
+                    label=column.label,
+                    tournament=column.tournament,
+                    institution=row.institution,
+                    team_name=cell.team_name,
+                    finish=cell.finish,
+                    points=points,
+                )
+                found.append((cell.column, entry))
+                if column.tournament is not None:
+                    result.points_by_tournament[column.tournament.id] = points
+        result.entries += [entry for _column, entry in sorted(found, key=lambda f: f[0])]
+    return result
 
 
 # --- admin ------------------------------------------------------------------------------

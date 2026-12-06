@@ -3,7 +3,7 @@ from datetime import date
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from app.models import Debate, Institution, LeagueHost, LeagueResult, Round, Side, Team, Tournament
+from app.models import Debate, Debater, Institution, LeagueHost, LeagueResult, Round, Side, Team, TeamMember, Tournament
 from app.services.league import hosting_points
 from tests.helpers import build_tournament, count_queries
 
@@ -113,6 +113,7 @@ def test_knockout_points_by_depth(client: TestClient, session: Session) -> None:
             "points": 8,
             "finish": "champion",
             "team_name": "open-cup A",
+            "team_id": winner["cells"][0]["team_id"],
             "manual": False,
             "hosting": 0,
             "adjustments": [],
@@ -368,3 +369,65 @@ def test_constant_queries(client: TestClient, session: Session) -> None:
         assert len(league["rows"]) == teams  # every team breaks
         counts.append(len(statements))
     assert counts[1] <= counts[0], counts
+
+
+def _debater(session: Session, name: str, *team_ids: int) -> int:
+    debater = Debater(first_name=name, last_name="Speaker")
+    session.add(debater)
+    session.flush()
+    for team_id in team_ids:
+        session.add(TeamMember(team_id=team_id, debater_id=debater.id))
+    session.commit()
+    return debater.id
+
+
+def _debater_page(client: TestClient, debater_id: int) -> dict:
+    resp = client.get(f"{API}/public/debaters/{debater_id}")
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def test_debater_league_points(client: TestClient, session: Session) -> None:
+    schools = _schools(session, ["S1", "S2"])
+    tournament, teams = _tab(session, "deb-cup", {"A": schools["S1"], "B": schools["S1"], "K": schools["S2"]})
+    other, other_teams = _tab(session, "friendly", {"A": schools["S1"]}, day=date(2026, 5, 1))
+    column = _add(client, tournament_id=tournament.id, team_count=36, host_ids=[schools["S1"]])
+    client.post(
+        f"{API}/admin/league-adjustments",
+        json={"season": 2026, "institution_id": schools["S2"], "league_tournament_id": column["id"], "points": 3, "reason": "x"},
+    )
+    captain = _debater(session, "Captain", teams["A"], other_teams["A"])
+    partner = _debater(session, "Partner", teams["A"])
+    second_team = _debater(session, "Reserve", teams["B"])
+    runner_up = _debater(session, "Runner", teams["K"])
+
+    page = _debater_page(client, captain)
+    # The champion team's points, not the school's hosting share.
+    assert page["league"] == [
+        {
+            "season": 2026,
+            "label": "DEB-CUP",
+            "tournament": page["league"][0]["tournament"],
+            "institution": {"id": schools["S1"], "name": "School S1", "code": None, "kind": None},
+            "team_name": "deb-cup A",
+            "finish": "champion",
+            "points": 8,
+        }
+    ]
+    assert page["league"][0]["tournament"]["id"] == tournament.id
+    by_tournament = {r["tournament"]["id"]: r["league_points"] for r in page["tournaments"]}
+    assert by_tournament == {tournament.id: 8, other.id: None}  # the friendly isn't a league tournament
+    assert _debater_page(client, partner)["league"][0]["points"] == 8
+
+    # The school's other team scored nothing for it.
+    reserve = _debater_page(client, second_team)
+    assert reserve["league"] == []
+    assert reserve["tournaments"][0]["league_points"] == 0
+
+    # The adjustment stays with the school.
+    assert _debater_page(client, runner_up)["league"][0]["points"] == 6
+    # A board correction names no roster: the credit goes.
+    client.put(f"{ADMIN}/tournaments/{column['id']}/results", json=[{"institution_id": schools["S2"], "finish": "semi"}])
+    corrected = _debater_page(client, runner_up)
+    assert corrected["league"] == []
+    assert corrected["tournaments"][0]["league_points"] == 0
