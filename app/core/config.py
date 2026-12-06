@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     # 0 disables it. Each gunicorn worker has its own copy, so a write elsewhere is picked up
     # at the latest after this many seconds.
     public_cache_ttl_seconds: int = 120
+    # How long Vercel's edge keeps a public page (`Vercel-CDN-Cache-Control`, app/main.py)
+    # before revalidating it in the background. Env PUBLIC_CDN_MAX_AGE_SECONDS; 0 leaves edge
+    # caching to the browser-facing Cache-Control alone (60 s).
+    public_cdn_max_age_seconds: int = 600
     # Login brake (app/services/login_throttle.py): this many failures per email or per client
     # IP within the window lock further attempts out (429) until the oldest ages out. 0 disables.
     login_max_failures: int = 10

@@ -35,8 +35,15 @@ README).
 | `FORWARDED_ALLOW_IPS` | The reverse proxy's address(es), passed to gunicorn's `--forwarded-allow-ips`. The default is `127.0.0.1`. Without it, every client appears to come from the proxy's IP, so the login throttle would lock out everyone at once. Use `*` only when the proxy is the only way to reach the API. |
 | `IMPORT_STAGING_DIR` | A path on the persistent volume. The Docker image uses `/data/import-staging`. |
 | `INIT_DB_ON_STARTUP` | `true` (the default) runs `create_all`, adds missing default finance categories, purges expired sessions and sweeps old import staging when a worker starts, under a transaction-scoped Postgres advisory lock so workers don't race on a fresh database. Set it to `false` on serverless hosts (Vercel) once the schema exists: every cold start would otherwise redo this work, and instances starting together wait up to 15 s for the lock. With it off, create a new database with `make db-create`; expired sessions are still purged on each login. |
+| `PUBLIC_CDN_MAX_AGE_SECONDS` | How long Vercel's edge keeps a `/api/v1/public` page (sent as `Vercel-CDN-Cache-Control`, with a day of stale-while-revalidate). The default is `600`, so a write shows on the public site within about ten minutes. `0` turns it off. Browsers still get `max-age=60`. |
 | `LOG_LEVEL` | `INFO`, the default. `DEBUG` logs speaker names from imports. |
 | `WORKERS`, `PORT` | gunicorn worker count and port. Defaults are `2` and `8000`. |
+
+**Region (Vercel).** `vercel.json` pins the function to `sin1` (Singapore), next to the Neon
+database in `ap-southeast-1`. Every SQL statement is a network round trip, and a public page
+runs about 25 of them, so a function in another region (Vercel's default is `iad1`) multiplies
+a cross-region round trip (~220 ms) by that count. If the database moves, move `regions` with it.
+Use Neon's `-pooler` host for `DATABASE_URL`.
 
 ## Running
 

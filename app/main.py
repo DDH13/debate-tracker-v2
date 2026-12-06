@@ -115,6 +115,14 @@ async def cross_site_write_guard(
     return await call_next(request)
 
 PUBLIC_CACHE_CONTROL = "public, max-age=60, stale-while-revalidate=300"
+# For Vercel's edge only (it strips this header before the browser sees it): public data
+# changes only through console writes, imports and stats refreshes, so the edge may keep a
+# page for `public_cdn_max_age_seconds` and then serve it stale for a day while it refetches in the
+# background. On a serverless host most requests would otherwise miss and pay a cold, uncached
+# build. A write shows on the public site within that time (plus one refetch).
+PUBLIC_CDN_CACHE_CONTROL = (
+    f"max-age={settings.public_cdn_max_age_seconds}, stale-while-revalidate=86400"
+)
 
 
 @app.middleware("http")
@@ -131,6 +139,8 @@ async def public_cache_middleware(
         and response.status_code == 200
     ):
         response.headers.setdefault("Cache-Control", PUBLIC_CACHE_CONTROL)
+        if settings.public_cdn_max_age_seconds > 0:
+            response.headers.setdefault("Vercel-CDN-Cache-Control", PUBLIC_CDN_CACHE_CONTROL)
     return response
 
 
