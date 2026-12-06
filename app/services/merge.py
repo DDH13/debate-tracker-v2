@@ -33,9 +33,13 @@ from app.models import (
     TournamentRegistration,
     JudgeAffiliation,
     JudgeRecord,
+    LeagueAdjustment,
+    LeagueHost,
+    LeagueResult,
     MergeDismissal,
     WorkshopSchool,
 )
+from app.services.league import better as better_league_finish
 from app.services.stats import core
 from app.services.stats import judge as judge_stats
 from app.services.text import person_key
@@ -286,6 +290,44 @@ def _merge_workshop_attendance(session: Session, target_id: int, source_ids: lis
     session.flush()
 
 
+def _merge_league_rows(session: Session, target_id: int, source_ids: list[int]) -> None:
+    """Moves the sources' league hosting and manual results to the target. Where several of
+    the merged schools hosted one league tournament, one host row stays; where several have a
+    manual result for one, the best finish stays (a school scores with its best team)."""
+    kept_hosts: set[int] = set()
+    for row in session.exec(
+        select(LeagueHost)
+        .where(LeagueHost.institution_id.in_([target_id, *source_ids]))
+        .order_by(LeagueHost.institution_id != target_id, LeagueHost.id)
+    ).all():
+        if row.league_tournament_id in kept_hosts:
+            session.delete(row)
+            continue
+        kept_hosts.add(row.league_tournament_id)
+        row.institution_id = target_id
+        session.add(row)
+
+    kept_results: dict[int, LeagueResult] = {}
+    for row in session.exec(
+        select(LeagueResult)
+        .where(LeagueResult.institution_id.in_([target_id, *source_ids]))
+        .order_by(LeagueResult.institution_id != target_id, LeagueResult.id)
+    ).all():
+        keep = kept_results.get(row.league_tournament_id)
+        if keep is None:
+            kept_results[row.league_tournament_id] = row
+            continue
+        if better_league_finish(row.finish, keep.finish) != keep.finish:
+            keep.finish, keep.team_name, keep.note = row.finish, row.team_name, row.note
+            session.add(keep)
+        session.delete(row)
+    session.flush()
+    for row in kept_results.values():
+        row.institution_id = target_id
+        session.add(row)
+    session.flush()
+
+
 def merge_institutions(session: Session, target_id: int, source_ids: list[int]) -> Institution:
     unique_sources = list(dict.fromkeys(source_ids))
     if not unique_sources:
@@ -324,6 +366,7 @@ def merge_institutions(session: Session, target_id: int, source_ids: list[int]) 
 
     try:
         _merge_workshop_attendance(session, target_id, unique_sources)
+        _merge_league_rows(session, target_id, unique_sources)
         for model in (
             Team,
             Debater,
@@ -337,6 +380,7 @@ def merge_institutions(session: Session, target_id: int, source_ids: list[int]) 
             Transaction,
             TournamentRegistration,
             JudgeAffiliation,
+            LeagueAdjustment,
         ):
             session.exec(
                 update(model)

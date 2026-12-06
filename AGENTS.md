@@ -152,6 +152,27 @@ is covered automatically, and a new public write must be added there deliberatel
   - `team_standings` ranks by prelim wins then total speaks (Tabbycat order), not average speaks.
   - `make db-indexes` (`scripts/db.py indexes`) adds the model indexes missing from an existing
     database; `create_all` never adds indexes to existing tables. Create-if-not-exists only.
+- **Schools League** (`app/services/league.py`, models in `app/models/league.py`, public
+  `GET /public/league?season=`, console `admin/league.py` at `/admin/league` + CRUD
+  `/admin/league-adjustments`).
+  - **Tables.** A `LeagueTournament` is one column of a season's table and need not be imported:
+    `tournament_id` is optional (`SET NULL`, so deleting the tab leaves a manual entry).
+    `LeagueHost` rows are the hosting schools; no hosts means an external organizer.
+    `LeagueResult` holds manual finishes, unique per school per tournament: the whole result list
+    of a tournament that wasn't imported, or an override of one school's computed finish.
+    `LeagueAdjustment` holds points outside the rules; one with no tournament goes in an "Other" column.
+  - **Knockout points.** A school scores with its best team in the **primary** bracket. The finish
+    comes from `Bracket.depths` (rounds from the final), not the public `Finish` label, so a partial
+    double-octo play-in (depth 4) scores 0.5.
+  - **Hosting points** go by the board-entered `team_count` (24-29 / 30-35 / 36+ = 2 / 4 / 6),
+    split equally between hosts.
+  - **Ranking** is competition ranking on the total. The table is cached with `cache.persisted`
+    under `("league", season)`.
+  - **FK upkeep.** League rows are in `merge_institutions` (one host row kept, the better manual
+    finish kept), the institution delete guard, and `split_institution` (rows of league
+    tournaments linked to the split tournaments).
+  - `GET /admin/league/issues` lists teams with a finish but no school, tabs with no final, hosted
+    tournaments with no team count, and manual tournaments with no results.
 - `app/services/text.py` — pure name/text normalization (`normalize_text`, `name_key`,
   `split_name`, `tidy_case`, `institution_key`, `jaro_winkler`). No DB access.
 - `app/services/public_site/schools.py` — the one rule for a debater's school: `Debater.institution_id`, else the institution of their most recent team. Reuse `latest_team_school()` / `school_id()` for the debater page, school roster and counts, debater list and search; never read `Debater.institution_id` alone in the public API.

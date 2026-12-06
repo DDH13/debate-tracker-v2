@@ -21,6 +21,7 @@ from app.models.enums import (
     InstitutionKind,
     JudgeLevel,
     LeadChannel,
+    LeagueFinish,
     LeadStatus,
     PaymentMethod,
     PersonKind,
@@ -62,6 +63,18 @@ from app.models.judge_record import (
 )
 from app.models.judge import Judge, JudgeAdmin, JudgeCreate, JudgePublic, JudgeUpdate
 from app.models.judge_profile import JudgeProfile, JudgeProfilePublic
+from app.models.league import (
+    LeagueAdjustment,
+    LeagueAdjustmentCreate,
+    LeagueAdjustmentPublic,
+    LeagueAdjustmentUpdate,
+    LeagueHost,
+    LeagueResult,
+    LeagueResultIn,
+    LeagueTournament,
+    LeagueTournamentCreate,
+    LeagueTournamentUpdate,
+)
 from app.models.membership import (
     Membership,
     MembershipCreate,
@@ -376,4 +389,15 @@ __all__ = [
     "TournamentRegistrationUpdate",
     "AffiliationRole",
     "JudgeLevel",
+    "LeagueFinish",
+    "LeagueTournament",
+    "LeagueTournamentCreate",
+    "LeagueTournamentUpdate",
+    "LeagueHost",
+    "LeagueResult",
+    "LeagueResultIn",
+    "LeagueAdjustment",
+    "LeagueAdjustmentCreate",
+    "LeagueAdjustmentPublic",
+    "LeagueAdjustmentUpdate",
 ]

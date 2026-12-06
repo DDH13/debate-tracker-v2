@@ -41,6 +41,9 @@ class Bracket:
     finalist_team_id: int | None = None
     # team_id -> how far it went in this bracket
     finishes: dict[int, Finish] = field(default_factory=dict)
+    # team_id -> rounds from the final at which it went out (0 = lost the final; the champion
+    # is 0 too). Finer than `finishes`, which folds everything past octos into "broke".
+    depths: dict[int, int] = field(default_factory=dict)
     team_ids: set[int] = field(default_factory=set)
     primary: bool = False
 
@@ -85,6 +88,7 @@ def _resolve(bracket: Bracket) -> None:
 
     for team_id, index in last_round_of.items():
         depth = last_depth + (last_index - index)
+        bracket.depths[team_id] = depth
         bracket.finishes[team_id] = _finish(depth)
 
     final = rounds[-1]
@@ -105,6 +109,7 @@ def _resolve(bracket: Bracket) -> None:
     if last_depth > 0:
         for debate in final.debates:
             if debate.winner_team_id is not None:
+                bracket.depths[debate.winner_team_id] = last_depth - 1
                 bracket.finishes[debate.winner_team_id] = _finish(last_depth - 1)
 
 
