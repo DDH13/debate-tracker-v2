@@ -33,6 +33,13 @@ else:
     engine = create_engine(
         settings.database_url,
         pool_pre_ping=True,
+        # Neon's pooler (and serverless freezes) drop idle connections; recycle before then
+        # rather than paying a failed pre-ping and a reconnect.
+        pool_recycle=300,
+        # Production connects through Neon's transaction-mode pooler, where consecutive
+        # statements can land on different server connections: never use server-side
+        # prepared statements.
+        connect_args={"prepare_threshold": None},
         echo=settings.sql_echo,
     )
 

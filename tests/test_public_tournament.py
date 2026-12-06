@@ -71,6 +71,7 @@ def test_tournament_page_is_open_and_cacheable(anon_client: TestClient, client: 
     resp = anon_client.get(f"{API}/public/tournaments/{tid}")
     assert resp.status_code == 200
     assert "max-age=60" in resp.headers["cache-control"]
+    assert "stale-while-revalidate" in resp.headers["vercel-cdn-cache-control"]
 
 
 def test_tournament_page_query_count_is_constant(client: TestClient, session: Session) -> None:
