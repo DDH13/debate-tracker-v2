@@ -1,4 +1,5 @@
-"""Batched reference lookups. One query per kind however many ids are asked for."""
+"""Batched reference lookups. One query per kind however many ids are asked for (a team's
+school comes in the same query as the team)."""
 
 from collections.abc import Iterable
 
@@ -55,11 +56,13 @@ def team_refs(session: Session, ids: Iterable[int | None]) -> dict[int, TeamRef]
     wanted = _ids(ids)
     if not wanted:
         return {}
-    teams = session.exec(select(Team).where(Team.id.in_(wanted))).all()
-    institutions = institution_refs(session, (t.institution_id for t in teams))
     return {
-        t.id: TeamRef(id=t.id, name=t.name, institution=institutions.get(t.institution_id))
-        for t in teams
+        t.id: TeamRef(id=t.id, name=t.name, institution=institution_ref(i) if i is not None else None)
+        for t, i in session.exec(
+            select(Team, Institution)
+            .outerjoin(Institution, Team.institution_id == Institution.id)
+            .where(Team.id.in_(wanted))
+        ).all()
     }
 
 

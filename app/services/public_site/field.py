@@ -232,7 +232,7 @@ def _category_field_means(session: Session, means: FieldMeans) -> None:
 
 
 def field_means(session: Session) -> FieldMeans:
-    return cache.cached("field_means", lambda: _build_field_means(session))
+    return cache.persisted(session, "field_means", lambda: _build_field_means(session))
 
 
 # --- Institutions ---
@@ -368,4 +368,4 @@ def _build_institution_aggregates(session: Session) -> InstitutionAggregates:
 
 
 def institution_aggregates(session: Session) -> InstitutionAggregates:
-    return cache.cached("institution_aggregates", lambda: _build_institution_aggregates(session))
+    return cache.persisted(session, "institution_aggregates", lambda: _build_institution_aggregates(session))

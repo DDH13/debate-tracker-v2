@@ -25,6 +25,16 @@ def list_public_judges(
     )
 
 
+@router.get("/{judge_id}/debates", response_model=judge_page.JudgedDebatePage)
+def get_public_judge_debates(
+    judge_id: int,
+    session: SessionDep,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=judge_page.DEBATES_PAGE, ge=1, le=100),
+) -> judge_page.JudgedDebatePage:
+    return judge_page.judged_debates_page(session, get_or_404(session, Judge, judge_id), offset, limit)
+
+
 @router.get("/{judge_id}", response_model=judge_page.PublicJudge)
 def get_public_judge(judge_id: int, session: SessionDep) -> judge_page.PublicJudge:
     return judge_page.build_public_judge(session, get_or_404(session, Judge, judge_id))

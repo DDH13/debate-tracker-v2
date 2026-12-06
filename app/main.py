@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import text
 from sqlmodel import Session
 
@@ -130,9 +131,14 @@ async def public_cache_middleware(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
     response = await call_next(request)
-    if request.method not in ("GET", "HEAD", "OPTIONS") and response.status_code < 400:
-        # Anything that changed data invalidates the public pages' in-process cache.
-        public_cache.clear()
+    if (
+        request.method not in ("GET", "HEAD", "OPTIONS")
+        and response.status_code < 400
+        and not request.url.path.startswith("/api/v1/auth/")
+    ):
+        # Anything that changed data invalidates the public pages' cache, both the in-process
+        # layer and the persisted snapshots. Signing in or out changes nothing they show.
+        await run_in_threadpool(public_cache.invalidate, engine)
     elif (
         request.method == "GET"
         and request.url.path.startswith("/api/v1/public")

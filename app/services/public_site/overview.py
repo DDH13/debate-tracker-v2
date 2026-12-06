@@ -291,4 +291,4 @@ def _judge_count(session: Session, tournament_ids: list[int]) -> int:
 
 
 def overview(session: Session, season: str | None) -> PublicOverview:
-    return cache.cached(("overview", season or ""), lambda: build_overview(session, season))
+    return cache.persisted(session, ("overview", season or ""), lambda: build_overview(session, season))

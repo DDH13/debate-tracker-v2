@@ -36,6 +36,7 @@ from sqlmodel import Session, SQLModel, select
 
 from app.core.config import settings
 from app.models import ImportBatch, ImportJob, Institution, Debater, Judge, Tournament, User
+from app.services.public_site import cache as public_cache
 from app.services.stats.profiles import refresh_profiles
 from app.services.tabbycat import (
     ImportBlocked,
@@ -485,6 +486,8 @@ def _import_jobs(bind: Engine, batch_id: int, job_ids: list[int]) -> None:
 
     if not imported_any:
         return
+    # The import landed on this background thread, after the request's middleware ran.
+    public_cache.invalidate(bind)
     with Session(bind) as session:
         batch = session.get(ImportBatch, batch_id)
         if batch is None or not batch.refresh_stats:
@@ -496,6 +499,7 @@ def _import_jobs(bind: Engine, batch_id: int, job_ids: list[int]) -> None:
         batch.stats_refreshed_at = _now()
         session.add(batch)
         session.commit()
+    public_cache.invalidate(bind)  # the refreshed profiles feed the field means
 
 
 # --- Operations behind the endpoints ----------------------------------------------------------

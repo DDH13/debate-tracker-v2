@@ -19,6 +19,9 @@ settings.seed_on_startup = False
 settings.tabbycat_cache_dir = None  # tests must always hit the respx-mocked client fresh
 settings.import_run_inline = True  # import jobs run inside the request, on the test engine
 settings.public_cache_ttl_seconds = 0  # every test builds its own data; nothing may be cached across them
+# The persisted layer writes through the app's own engine from the middleware (the .env
+# database); tests that exercise it turn it on against their test engine (test_public_snapshots).
+settings.public_snapshot_ttl_seconds = 0
 
 
 @pytest.fixture(autouse=True)
