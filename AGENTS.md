@@ -152,6 +152,13 @@ is covered automatically, and a new public write must be added there deliberatel
   - `team_standings` ranks by prelim wins then total speaks (Tabbycat order), not average speaks.
   - `make db-indexes` (`scripts/db.py indexes`) adds the model indexes missing from an existing
     database; `create_all` never adds indexes to existing tables. Create-if-not-exists only.
+- **DC Wrapped** (`app/services/wrapped.py`, `GET /api/v1/wrapped/{debater|judge}?email=`): the one open
+  read that takes a personal field as input. It matches `lower(trim(email))`, prefers the record with the most
+  rounds when an unmerged duplicate shares the email, and returns the public page plus profile figures the page
+  lacks (`stats`) and, for debaters, `eligibility` (`MIN_ROUNDS` = 10). It never returns a personal field,
+  sends `Cache-Control: no-store` (it is outside `/public`, so no CDN cache) and is braked per client IP
+  (`wrapped_max_lookups` per `wrapped_window_seconds`; `conftest.py` resets it). All-time figures stand in for
+  the 2026 season while the database holds one season. The Wrapped site's origin must be in `CORS_ORIGINS`.
 - **Schools League** (`app/services/league.py`, models in `app/models/league.py`, public
   `GET /public/league?season=`, console `admin/league.py` at `/admin/league` + CRUD
   `/admin/league-adjustments`).

@@ -16,6 +16,7 @@ from app.api.v1.endpoints import (
     stats,
     teams,
     tournaments,
+    wrapped,
 )
 
 api_router = APIRouter()
@@ -40,5 +41,8 @@ for public_router in (
 
 # Page endpoints for the public site (reads only; writes would need a board user).
 api_router.include_router(public_site.router, dependencies=[Depends(require_board_for_writes)])
+
+# DC Wrapped: look-ups by email (GET only; the response carries no personal field).
+api_router.include_router(wrapped.router, dependencies=[Depends(require_board_for_writes)])
 
 api_router.include_router(admin.router, dependencies=[Depends(require_board)])

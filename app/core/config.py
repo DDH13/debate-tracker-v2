@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     # IP within the window lock further attempts out (429) until the oldest ages out. 0 disables.
     login_max_failures: int = 10
     login_window_seconds: int = 900
+    # DC Wrapped brake (app/services/wrapped.py): lookups per client IP per window. 0 disables.
+    wrapped_max_lookups: int = 30
+    wrapped_window_seconds: int = 600
     session_cookie_name: str = "dt_session"
     session_ttl_days: int = 14
     # True in production (HTTPS). A split UI/API deployment also needs samesite="none".
