@@ -24,6 +24,7 @@ from app.models import (
 from app.services.public_site import debates as debate_service
 from app.services.public_site import categories, field
 from app.services.public_site.categories import JudgeCategories
+from app.services.stats import marking, ratings
 from app.services.public_site.loaders import (
     institution_refs,
     judge_refs,
@@ -42,6 +43,14 @@ from app.services.public_site.schemas import (
 )
 
 
+class JudgeUpsets(SQLModel):
+    """Ballots in rooms whose teams were ratings.UPSET_GAP+ apart, and votes for the underdog."""
+
+    ballots: int
+    upsets: int
+    rate: Metric  # %, against the share of all such ballots that went to the underdog
+
+
 class JudgeSummary(SQLModel):
     tournaments: int
     debates: int
@@ -55,6 +64,12 @@ class JudgeSummary(SQLModel):
     sentiment: Metric
     leniency: Metric
     harshness: Metric
+    # Marks above or below an average judge for the same speaker (`stats/marking.py`); field 0.
+    # Null below marking.MIN_OFFSET_BALLOTS ballots.
+    offset: Metric = Metric()
+    # Slope of their marks on the speaker's other-judge mean, against the circuit median.
+    stretch: Metric | None = None
+    upsets: JudgeUpsets | None = None
 
 
 class JudgePositionCell(SQLModel):
@@ -315,6 +330,19 @@ def build_public_judge(
         else None
     )
     cast = prop_votes + opp_votes
+    model = marking.marking_model(session)
+    marks = model.judges.get(jid)
+    if marks is not None and marks.ballots < marking.MIN_OFFSET_BALLOTS:
+        marks = None
+    rating = ratings.ratings(session)
+    lopsided = rating.judges.get(jid)
+    upsets = None
+    if lopsided is not None and lopsided.ballots >= ratings.MIN_UPSET_BALLOTS:
+        upsets = JudgeUpsets(
+            ballots=lopsided.ballots,
+            upsets=lopsided.upsets,
+            rate=metric(lopsided.upsets / lopsided.ballots * 100, rating.upset_field, digits=1),
+        )
     return PublicJudge(
         judge=PersonRef(id=jid, name=person_name(judge, "Judge")),
         institution=institution,
@@ -332,6 +360,13 @@ def build_public_judge(
             sentiment=metric(profile.overall_sentiment if profile else None, means.judge_sentiment),
             leniency=metric(profile.leniency if profile else None, means.judge_leniency),
             harshness=metric(profile.harshness if profile else None, means.judge_harshness),
+            offset=metric(marks.offset if marks else None, 0.0 if marks else None),
+            stretch=(
+                metric(marks.stretch, model.stretch_field)
+                if marks is not None and marks.stretch is not None
+                else None
+            ),
+            upsets=upsets,
         ),
         categories=categories.judge_categories(categories.category_data(session), jid),
         positions=positions,

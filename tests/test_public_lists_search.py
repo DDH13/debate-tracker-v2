@@ -134,3 +134,25 @@ def test_list_and_search_query_counts_are_constant(client: TestClient, session: 
     assert_constant_queries(client, session, lambda d: f"{API}/tournaments", tag="-t")
     assert_constant_queries(client, session, lambda d: f"{API}/institutions", tag="-i")
     assert_constant_queries(client, session, lambda d: f"{API}/search?q=team", tag="-s")
+
+
+def test_debater_list_sorts_by_settled_rating(client: TestClient, session: Session) -> None:
+    long = build_tournament(client, teams=4, prelim_rounds=15, elim_rounds=1, slug="long-cup")
+    build_tournament(client, teams=4, prelim_rounds=3, elim_rounds=1, slug="short-cup")  # provisional only
+
+    page = client.get(f"{API}/debaters", params={"sort": "rating", "limit": 100}).json()
+    settled_ids = {d["id"] for t in long["teams"] for d in t["debaters"]}
+    assert page["total"] == 12
+    assert {i["debater"]["id"] for i in page["items"]} == settled_ids
+    values = [i["rating"] for i in page["items"]]
+    assert values == sorted(values, reverse=True)
+    assert all(i["rating_debates"] >= 15 for i in page["items"])
+    # Team 0 wins every debate: its speakers lead.
+    assert {i["debater"]["id"] for i in page["items"][:3]} == {d["id"] for d in long["teams"][0]["debaters"]}
+
+    asc = client.get(f"{API}/debaters", params={"sort": "rating", "order": "asc", "limit": 3, "offset": 3}).json()
+    assert [i["rating"] for i in asc["items"]] == sorted(values)[3:6]
+
+    # Other sorts carry the rating too, provisional ones included.
+    names = client.get(f"{API}/debaters", params={"q": "Team 1 Speaker", "limit": 100}).json()["items"]
+    assert all(i["rating"] is not None and 0 < i["rating_debates"] for i in names)

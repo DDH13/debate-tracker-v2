@@ -146,6 +146,26 @@ is covered automatically, and a new public write must be added there deliberatel
     stdev, winner-minus-loser gap as % of scale, and `separation` = 1 - mean pairwise correlation (needs 30
     marks), each against the mean over qualifying judges; one cached query (`category_data`), never
     materialized.
+    The same cached build adds a judge's category `tilt` (mark minus the speaker's other-judge mean per
+    category, less the scale's 0.4 / 0.4 / 0.2 share of the total gap; 20+ prelim speeches with a 5-mark
+    baseline) and each debater's `speaker_type` (residual vs the circuit's position mean, less the scale's
+    share; 12+ prelim marks; label at a 0.3 tilt, else All-rounder; `similar` = 3 nearest on z-scored tilts,
+    names from the page's one batched `debater_refs`).
+  - **Judge-adjusted scores** (`services/stats/marking.py`, cached `"marking"`): `score = mu + skill +
+    offset(judge) + effect(position)` by alternating means over counted prelim substantive ballot rows,
+    shrinkage `n + 10` (judges) / `n + 3` (speakers), offsets centred on 0. Judge page `summary.offset`
+    (5+ ballots, field 0; drives the UI's Marking grade, sentiment stays as its hint) and `stretch` (slope
+    on the speaker's other-judge mean, 60+ speeches, field = circuit median, ~0.9). Debater page
+    `summary.adjusted_average` / `judge_luck` (= mean offset of the judges drawn, per panel-averaged
+    speech) / `adjusted_rank`, 6+ speeches.
+  - **Ratings** (`services/stats/ratings.py`, cached `"ratings"`): Elo, start 1500, K 32, team = mean of
+    members, decided non-forfeit debates by tournament date (undated last), id, round seq, debate id.
+    Debater `summary.rating` (provisional under 15 debates; percentile among the rest; opponents' mean
+    pre-debate rating; best win; upset wins = beating a team 50+ higher) and per-tournament
+    `rating_after` / `opponents_rating`. Judge `summary.upsets`: ballots in rooms 50+ apart and votes for
+    the underdog, 15+ such ballots, against the pooled rate. `GET /public/debaters?sort=rating` ranks
+    settled ratings only (15+ rated debates, filtered by id and sorted in Python since it is not a column);
+    every list row carries `rating` / `rating_debates`.
   - **No query per row**: `tests/helpers.py` has `count_queries` / `assert_constant_queries`
     (SQLAlchemy `before_cursor_execute`); every page endpoint's test asserts its query count
     doesn't grow between a 4-team and an 8-team tournament. Keep it that way.
@@ -492,6 +512,9 @@ Deliberate choices, mostly inherited from the Java app (v1):
   (iron merge).
 - Kept from v2 on purpose: leniency/harshness as means, competition ranking for ties, and
   quartiles in the global distribution.
+- **Judge offset, adjusted average, ratings, tilt and speaker type are never materialized**: they
+  are cached builds over the whole circuit (`marking`, `ratings`, `categories` snapshot keys), so
+  they are current after an import without a stats refresh and need no schema change.
 - Tournament stats are computed per request; debater/judge profiles are materialized by
   `POST /stats/refresh` and go stale after merges or imports until it is re-run.
 

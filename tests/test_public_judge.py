@@ -93,3 +93,26 @@ def test_judged_debates_page_in_order(client: TestClient) -> None:
         walked += chunk["items"]
     assert walked == full["items"]
     assert client.get("/api/v1/public/judges/999999/debates").status_code == 404
+
+
+def test_judge_page_marking_offset_and_minimums(client: TestClient) -> None:
+    data = _built(client)
+    page = client.get(f"{API}/public/judges/{data['judges'][0]['id']}").json()
+    summary = page["summary"]
+    # Nine ballots: an offset (field 0), but too few speeches for stretch and too few
+    # lopsided rooms for an upset rate.
+    assert summary["offset"]["value"] is not None and summary["offset"]["field_mean"] == 0
+    assert summary["offset"]["delta"] == round(summary["offset"]["value"], 2)
+    assert summary["stretch"] is None
+    assert summary["upsets"] is None
+
+
+def test_judge_with_few_ballots_has_no_offset(client: TestClient) -> None:
+    judge = client.post(f"{API}/judges", json={"full_name": "New Judge"}).json()
+    summary = client.get(f"{API}/public/judges/{judge['id']}").json()["summary"]
+    assert summary["offset"]["value"] is None and summary["offset"]["field_mean"] is None
+    assert summary["stretch"] is None and summary["upsets"] is None
+
+
+def test_judge_page_query_count_is_constant(client: TestClient, session: Session) -> None:
+    assert_constant_queries(client, session, lambda d: f"{API}/public/judges/{d['judges'][0]['id']}", categories=True)

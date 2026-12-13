@@ -112,3 +112,36 @@ def test_debater_categories_carry_curves_after_refresh(client: TestClient) -> No
     # Twelve debaters is below the curve minimum, but the percentile is still placed.
     assert after["curves"] == {"content": None, "style": None, "strategy": None}
     assert after["averages"]["content"]["percentile"] is not None
+
+
+def test_debater_page_adjusted_average_rating_and_speaker_type(client: TestClient) -> None:
+    few = build_tournament(client, teams=4, prelim_rounds=3, elim_rounds=1, slug="few-cup")
+    debater = few["teams"][0]["debaters"][0]
+    page = client.get(f"{API}/public/debaters/{debater['id']}").json()
+    summary = page["summary"]
+    # Three prelim speeches: below the adjusted average's minimum of six.
+    assert summary["adjusted_average"]["value"] is None and summary["judge_luck"] is None
+    rating = summary["rating"]
+    assert rating["debates"] == 4 and rating["provisional"] is True
+    assert rating["current"] > 1500  # team 0 wins every debate
+    assert rating["peak"] == rating["current"] and rating["peak_tournament"]["id"] == few["tournament"]["id"]
+    assert rating["best_win"]["team"]["name"].startswith("Team ")
+    assert rating["opponents"]["value"] is not None
+    assert page["tournaments"][0]["rating_after"] == rating["current"]
+    assert page["tournaments"][0]["opponents_rating"] is not None
+    assert page["categories"]["speaker_type"] is None
+
+    many = build_tournament(client, teams=4, prelim_rounds=6, elim_rounds=1, slug="many-cup")
+    debater = many["teams"][3]["debaters"][1]
+    summary = client.get(f"{API}/public/debaters/{debater['id']}").json()["summary"]
+    assert summary["adjusted_average"]["value"] is not None
+    assert summary["adjusted_average"]["field_mean"] is not None
+    assert summary["judge_luck"] is not None
+    assert summary["adjusted_rank"] is not None and summary["adjusted_ranked"] >= 12
+
+
+def test_debater_without_debates_has_no_rating(client: TestClient) -> None:
+    debater = client.post(f"{API}/debaters", json={"full_name": "Unrated"}).json()
+    page = client.get(f"{API}/public/debaters/{debater['id']}").json()
+    assert page["summary"]["rating"] is None
+    assert page["summary"]["adjusted_average"]["value"] is None

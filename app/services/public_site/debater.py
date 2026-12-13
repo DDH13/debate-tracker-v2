@@ -26,7 +26,8 @@ from app.models import (
 )
 from app.services.league import DebaterLeagueEntry, DebaterLeagueSeason, debater_league
 from app.services.public_site import field, scores
-from app.services.public_site.categories import CATEGORIES, SCALES, Category
+from app.services.public_site import categories as category_figures
+from app.services.public_site.categories import CATEGORIES, SCALES, Category, SpeakerType
 from app.services.public_site.loaders import (
     debater_refs,
     institution_refs,
@@ -47,8 +48,29 @@ from app.services.public_site.schemas import (
 )
 from app.services.public_site.schools import debater_school_id
 from app.services.public_site.snapshots import tournament_snapshot
-from app.services.stats import core
+from app.services.stats import core, marking, ratings
 from app.services.stats.history import tournament_averages
+
+
+class BestWin(SQLModel):
+    debate_id: int
+    team: TeamRef  # the team beaten
+    tournament: TournamentRef
+    rating: float  # its rating going into the debate
+
+
+class DebaterRating(SQLModel):
+    """Elo-style rating from who they beat (`stats/ratings.py`)."""
+
+    current: float
+    peak: float
+    peak_tournament: TournamentRef | None
+    debates: int  # rated debates
+    provisional: bool  # fewer than ratings.PROVISIONAL_DEBATES
+    percentile: float | None  # among non-provisional debaters
+    opponents: Metric  # mean rating of the teams faced, going into each debate
+    best_win: BestWin | None
+    upset_wins: int  # wins over a team UPSET_GAP+ points higher
 
 
 class DebaterSummary(SQLModel):
@@ -66,6 +88,12 @@ class DebaterSummary(SQLModel):
     prelim: WinLoss
     elim: WinLoss
     sides: SideSplit
+    # Judge-adjusted average (`stats/marking.py`): null below marking.MIN_ADJUSTED_SPEECHES.
+    adjusted_average: Metric = Metric()
+    judge_luck: float | None = None  # raw minus adjusted: positive when their judges were generous
+    adjusted_rank: int | None = None
+    adjusted_ranked: int = 0  # debaters with an adjusted rank
+    rating: DebaterRating | None = None
 
 
 class DebaterTournamentRow(SQLModel):
@@ -86,6 +114,8 @@ class DebaterTournamentRow(SQLModel):
     # Schools League knockout points this debater's team won for its school: None when the
     # tournament isn't a league tournament, 0 when another team scored for the school.
     league_points: float | None = None
+    rating_after: float | None = None
+    opponents_rating: float | None = None  # mean rating of the teams faced there
 
 
 class PositionCell(SQLModel):
@@ -188,6 +218,7 @@ class DebaterCategories(SQLModel):
     spread: CategoryTriple  # standard deviation per category, prelims
     # Qualified debaters' averages per category (empty until a stats refresh).
     curves: CategoryCurves = Field(default_factory=CategoryCurves)
+    speaker_type: SpeakerType | None = None  # category_figures.MIN_TYPE_SPEECHES+ prelim marks
 
 
 class PublicDebater(SQLModel):
@@ -367,7 +398,10 @@ def build_public_debater(session: Session, debater: Debater) -> PublicDebater:
         for other in members_by_team[team.id]:
             if other != did:
                 partner_ids[other].add(team.tournament_id)
-    people = debater_refs(session, partner_ids)
+    category_data = category_figures.category_data(session)
+    people = debater_refs(session, set(partner_ids) | set(category_figures.similar_ids(category_data, did)))
+    rating = ratings.ratings(session)
+    rated = rating.debaters.get(did)
     league_share = debater_league(session, my_team_ids)
     for team in team_rows:
         snap = snapshots.get(team.tournament_id)
@@ -394,6 +428,8 @@ def build_public_debater(session: Session, debater: Debater) -> PublicDebater:
                 finish=finish.finish if finish else None,
                 bracket=finish.bracket_label if finish else None,
                 league_points=league_share.points_by_tournament.get(team.tournament_id),
+                rating_after=None if rated is None else _rounded(rated.after.get(team.tournament_id), 1),
+                opponents_rating=None if rated is None else _rounded(rated.opponents.get(team.tournament_id), 1),
             )
         )
     tournaments_rows.sort(key=lambda r: (r.tournament.date or date.min, r.tournament.id), reverse=True)
@@ -401,6 +437,10 @@ def build_public_debater(session: Session, debater: Debater) -> PublicDebater:
     school = debater_school_id(session, debater)  # own school, else the latest team's
     institution = institution_refs(session, [school]).get(school) if school is not None else None
     prelim_total = sum(prelim_wl)
+    model = marking.marking_model(session)
+    adjusted = model.debaters.get(did)
+    if adjusted is not None and adjusted.speeches < marking.MIN_ADJUSTED_SPEECHES:
+        adjusted = None
     summary = DebaterSummary(
         tournaments=len({r.tournament_id for r in records} | {t.tournament_id for t in team_rows}),
         debates=len(records),
@@ -421,13 +461,24 @@ def build_public_debater(session: Session, debater: Debater) -> PublicDebater:
         prelim=win_loss(*prelim_wl),
         elim=win_loss(*elim_wl),
         sides=SideSplit(prop=win_loss(*side_wl[Side.PROP]), opp=win_loss(*side_wl[Side.OPP])),
+        adjusted_average=metric(
+            adjusted.adjusted if adjusted else None,
+            model.adjusted_field,
+            adjusted.percentile if adjusted else None,
+        ),
+        judge_luck=_rounded(adjusted.luck) if adjusted else None,
+        adjusted_rank=adjusted.rank if adjusted else None,
+        adjusted_ranked=model.ranked,
+        rating=_debater_rating(rated, rating, snapshots, teams),
     )
+    page_categories = debater_categories(speech_rows, means)
+    page_categories.speaker_type = category_figures.speaker_type(category_data, did, people)
     return PublicDebater(
         debater=PersonRef(id=did, name=_name(debater)),
         institution=institution,
         profile_computed_at=profile.computed_at if profile else means.profile_computed_at,
         summary=summary,
-        categories=debater_categories(speech_rows, means),
+        categories=page_categories,
         tournaments=tournaments_rows,
         positions=positions,
         speeches=speech_rows,
@@ -437,6 +488,39 @@ def build_public_debater(session: Session, debater: Debater) -> PublicDebater:
         ),
         league=league_share.entries,
         league_seasons=league_share.seasons,
+    )
+
+
+def _debater_rating(
+    rated: "ratings.DebaterRatings | None",
+    all_ratings: "ratings.Ratings",
+    snapshots: dict,
+    teams: dict[int, TeamRef],
+) -> DebaterRating | None:
+    if rated is None:
+        return None
+
+    def tournament(tid: int | None) -> TournamentRef | None:
+        snap = snapshots.get(tid) if tid is not None else None
+        return snap.tournament if snap is not None else None
+
+    best = rated.best_win
+    best_win = None
+    if best is not None and best.team_id in teams and tournament(best.tournament_id) is not None:
+        best_win = BestWin(
+            debate_id=best.debate_id, team=teams[best.team_id], tournament=tournament(best.tournament_id),
+            rating=round(best.rating, 1),
+        )
+    return DebaterRating(
+        current=round(rated.current, 1),
+        peak=round(rated.peak, 1),
+        peak_tournament=tournament(rated.peak_tournament_id),
+        debates=rated.debates,
+        provisional=rated.debates < ratings.PROVISIONAL_DEBATES,
+        percentile=None if rated.percentile is None else round(rated.percentile, 1),
+        opponents=metric(rated.opponents_mean, all_ratings.opponents_field, digits=1),
+        best_win=best_win,
+        upset_wins=rated.upset_wins,
     )
 
 
@@ -537,8 +621,8 @@ def debater_categories(speech_rows: list[SpeechRow], means: field.FieldMeans) ->
     )
 
 
-def _rounded(value: float | None) -> float | None:
-    return None if value is None else round(value, 4)
+def _rounded(value: float | None, digits: int = 4) -> float | None:
+    return None if value is None else round(value, digits)
 
 
 def _name(debater: Debater) -> str:
