@@ -28,6 +28,7 @@ from app.services.public_site.loaders import institution_ref, institution_refs, 
 from app.services.public_site.schemas import InstitutionRef, Page, PersonRef, TeamRef, TournamentRef
 from app.services.public_site.schools import latest_team_school, school_id
 from app.services.public_site.snapshots import elim_rounds_by_tournament
+from app.services.stats import ratings
 
 Order = Literal["asc", "desc"]
 
@@ -49,7 +50,9 @@ def _round(value: float | None, digits: int = 2) -> float | None:
 
 # --- Debaters ---
 
-DebaterSort = Literal["name", "average", "rounds", "tournaments", "win_rate", "rank", "stdev", "content", "style", "strategy"]
+DebaterSort = Literal[
+    "name", "average", "rounds", "tournaments", "win_rate", "rank", "stdev", "content", "style", "strategy", "rating"
+]
 
 
 class DebaterListRow(SQLModel):
@@ -66,6 +69,9 @@ class DebaterListRow(SQLModel):
     speaker_rank: int | None
     percentile: float | None
     trend: list[float]  # per-tournament prelim averages, oldest first (for a sparkline)
+    # Elo rating (`stats/ratings.py`), live from the cached build; provisional below 15 rated debates.
+    rating: float | None = None
+    rating_debates: int = 0
 
 
 class DebaterList(Page):
@@ -111,13 +117,24 @@ def list_debaters(
         base = base.where(school == institution_id)
     if min_rounds > 0:
         base = base.where(DebaterProfile.total_rounds >= min_rounds)
+    rated = ratings.ratings(session).debaters
+    if sort == "rating":
+        # Ratings are a cached build, not a column: only settled (non-provisional) ratings are
+        # ranked, a few hundred rows, sorted here.
+        settled = [d for d, r in rated.items() if r.debates >= ratings.PROVISIONAL_DEBATES]
+        base = base.where(Debater.id.in_(settled or [-1]))
     total = session.exec(select(func.count()).select_from(base.subquery())).one()
     if sort == "rank":
         # Lower rank is better, so best-first ("desc", the default) runs ascending.
         order = "asc" if order == "desc" else "desc"
-    rows = session.exec(
-        base.order_by(*_ordered(sort_columns[sort], order, Debater.id)).offset(offset).limit(limit)
-    ).all()
+    if sort == "rating":
+        everyone = session.exec(base).all()
+        everyone.sort(key=lambda row: (rated[row[0].id].current, -row[0].id), reverse=order == "desc")
+        rows = everyone[offset : offset + limit]
+    else:
+        rows = session.exec(
+            base.order_by(*_ordered(sort_columns[sort], order, Debater.id)).offset(offset).limit(limit)
+        ).all()
     items = []
     for debater, institution, profile in rows:
         performances = sorted(
@@ -144,6 +161,8 @@ def list_debaters(
                 speaker_rank=profile.speaker_rank if profile else None,
                 percentile=_round(profile.speaker_score_percentile if profile else None, 1),
                 trend=[p["average"] for p in performances if p.get("average") is not None],
+                rating=round(rated[debater.id].current, 1) if debater.id in rated else None,
+                rating_debates=rated[debater.id].debates if debater.id in rated else 0,
             )
         )
     return DebaterList(

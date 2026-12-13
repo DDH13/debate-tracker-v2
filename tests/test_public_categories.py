@@ -230,3 +230,81 @@ def test_category_pages_query_count_is_constant(client: TestClient, session) -> 
     assert_constant_queries(
         client, session, lambda d: f"{API}/public/debaters?sort=strategy&min_rounds=1", tag="-cl", categories=True
     )
+
+
+# --- tilt and speaker type
+
+
+def _tilt_marks(speakers: int) -> list[Mark]:
+    """Each speaker: five marks from judge 2 at 28 / 27.5 / 13.5, one from judge 1 (K) at
+    28.5 / 27 / 14.5 (the explainer's worked example)."""
+    marks = []
+    ballot = 0
+    for debater in range(1, speakers + 1):
+        for _ in range(5):
+            ballot += 1
+            marks.append(mark(debater, (28, 27.5, 13.5), ballot=ballot, judge=2))
+        ballot += 1
+        marks.append(mark(debater, (28.5, 27, 14.5), ballot=ballot, judge=1))
+    return marks
+
+
+def test_judge_tilt_takes_the_scales_share_out_of_the_gap() -> None:
+    marks = _tilt_marks(20)
+    result = cat.judge_categories(cat.build_category_data(marks), 1)
+    tilts = {c.category: c.tilt for c in result.categories}
+    assert tilts["content"] == pytest.approx(0.1)
+    assert tilts["style"] == pytest.approx(-0.9)
+    assert tilts["strategy"] == pytest.approx(0.8)
+    assert result.tilt_speeches == 20
+    # Judge 2's speakers have one other mark each: no baseline, so no tilt.
+    assert all(c.tilt is None for c in cat.judge_categories(cat.build_category_data(marks), 2).categories)
+
+
+def test_judge_tilt_needs_twenty_speeches_and_skips_elimination_rounds() -> None:
+    marks = _tilt_marks(19)
+    result = cat.judge_categories(cat.build_category_data(marks), 1)
+    assert all(c.tilt is None for c in result.categories) and result.tilt_speeches == 19
+    elim = [
+        Mark(**{**m.__dict__, "elimination": True}) if m.judge_id == 1 and m.debater_id == 1 else m
+        for m in _tilt_marks(20)
+    ]
+    assert cat.judge_categories(cat.build_category_data(elim), 1).tilt_speeches == 19
+
+
+def _type_marks() -> list[Mark]:
+    """Six debaters with 12 marks each; debater 1 is strong only on strategy."""
+    marks = []
+    ballot = 0
+    levels = {1: (28, 28, 16), 2: (29, 29, 14.5), 3: (28.2, 28, 14), 4: (28, 28.3, 14), 5: (28, 28, 14.1),
+              6: (27.8, 28, 14)}
+    for debater, scores in levels.items():
+        for i in range(12):
+            ballot += 1
+            marks.append(mark(debater, scores, ballot=ballot, judge=1 + i % 3, position=1 + i % 3))
+    marks.append(mark(7, (35, 35, 18), ballot=ballot + 1))  # too few marks for a type
+    return marks
+
+
+def test_speaker_type_labels_the_category_beyond_the_scales_share() -> None:
+    data = cat.build_category_data(_type_marks())
+    one = data.speaker_types[1]
+    assert one.label == "Strategy"
+    assert one.tilt[2] > cat.TYPE_THRESHOLD and one.tilt[0] < 0 and one.tilt[1] < 0
+    assert sum(one.tilt) == pytest.approx(0)
+    assert data.speaker_types[2].label == "All-rounder"  # strong everywhere: no tilt
+    assert 7 not in data.speaker_types
+    for debater, found in data.speaker_types.items():
+        assert len(found.similar) == 3 and debater not in found.similar
+
+
+def test_speaker_type_payload_carries_named_neighbours() -> None:
+    from app.services.public_site.schemas import PersonRef
+
+    data = cat.build_category_data(_type_marks())
+    ids = cat.similar_ids(data, 1)
+    people = {i: PersonRef(id=i, name=f"Debater {i}") for i in ids}
+    result = cat.speaker_type(data, 1, people)
+    assert result.label == "Strategy" and result.speeches == 12
+    assert [p.id for p in result.similar] == ids
+    assert cat.speaker_type(data, 7, people) is None
